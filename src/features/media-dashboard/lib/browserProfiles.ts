@@ -42,7 +42,9 @@ export type UnconnectedProfileGroup = {
 };
 
 export function unconnectedStatus(profile: BrowserProfileInfo): UnconnectedStatus {
-  if (profile.companion === "notInstalled") return "notInstalled";
+  if (profile.companion === "notInstalled" || profile.companion === "removed") {
+    return "notInstalled";
+  }
   if (profile.companion === "disabled") return "disabled";
   return "notConnected";
 }

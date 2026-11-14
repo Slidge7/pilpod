@@ -59,6 +59,10 @@ pub enum ProfileCompanion {
     NotInstalled,
     Disabled,
     Installed,
+    /// Not installed, and the user removed a registry-installed copy here
+    /// before: the browser will not install it from the registry in this
+    /// profile again (only from the store page).
+    Removed,
 }
 
 /// How a profile was tied to a companion `browserId`.
@@ -287,8 +291,9 @@ fn is_plausible_browser_id(v: &str) -> bool {
         && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
-fn companion_state(marker: Option<&CompanionMarker>) -> ProfileCompanion {
+fn companion_state(marker: Option<&CompanionMarker>, removed: bool) -> ProfileCompanion {
     match marker {
+        None if removed => ProfileCompanion::Removed,
         None => ProfileCompanion::NotInstalled,
         Some(m) if m.enabled => ProfileCompanion::Installed,
         Some(_) => ProfileCompanion::Disabled,
@@ -391,7 +396,12 @@ pub fn link_slots(profiles: &mut [BrowserProfileInfo], slot_ids: &[&str]) -> Has
     let with_companion: Vec<usize> = free
         .iter()
         .copied()
-        .filter(|i| profiles[*i].companion != ProfileCompanion::NotInstalled)
+        .filter(|i| {
+            matches!(
+                profiles[*i].companion,
+                ProfileCompanion::Installed | ProfileCompanion::Disabled
+            )
+        })
         .collect();
 
     let pick = match (with_companion.len(), profiles.len(), free.len()) {
@@ -414,6 +424,9 @@ pub fn link_slots(profiles: &mut [BrowserProfileInfo], slot_ids: &[&str]) -> Has
 
 type Stamp = Option<(SystemTime, u64)>;
 
+/// Companion marker in a profile, plus "the user removed it here before".
+type MarkerProbe = (Option<CompanionMarker>, bool);
+
 fn stamp(path: &Path) -> Stamp {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
@@ -422,7 +435,8 @@ fn stamp(path: &Path) -> Stamp {
 #[derive(Default)]
 struct ScanCache {
     local_state: HashMap<PathBuf, (Stamp, LocalStateSummary)>,
-    markers: HashMap<PathBuf, ((Stamp, Stamp), Option<CompanionMarker>)>,
+    /// Profile folder → (companion marker, "removed by user" flag).
+    markers: HashMap<PathBuf, ((Stamp, Stamp), MarkerProbe)>,
     firefox_ini: HashMap<PathBuf, (Stamp, Vec<FirefoxProfile>)>,
     firefox_ext: HashMap<PathBuf, (Stamp, bool)>,
     /// Profile folder → UUID found in its extension storage (stable per install).
@@ -450,7 +464,9 @@ impl ScanCache {
         v
     }
 
-    fn marker(&mut self, profile: &Path) -> Option<CompanionMarker> {
+    /// Companion marker and the "removed by user" flag, re-read only when
+    /// either preferences file changes.
+    fn marker(&mut self, profile: &Path) -> MarkerProbe {
         let st = (
             stamp(&profile.join("Secure Preferences")),
             stamp(&profile.join("Preferences")),
@@ -460,7 +476,10 @@ impl ScanCache {
                 return m.clone();
             }
         }
-        let m = install_probe::probe_profile_marker(profile);
+        let m = (
+            install_probe::probe_profile_marker(profile),
+            install_probe::external_uninstall_recorded(profile),
+        );
         self.markers.insert(profile.to_path_buf(), (st, m.clone()));
         m
     }
@@ -590,8 +609,8 @@ fn scan_chromium_root(
             } else {
                 root.join(&lp.dir)
             };
-            let marker = cache.marker(&folder);
-            let companion = companion_state(marker.as_ref());
+            let (marker, removed) = cache.marker(&folder);
+            let companion = companion_state(marker.as_ref(), removed);
 
             let mut browser_id = None;
             let mut link = None;
@@ -991,6 +1010,23 @@ mod tests {
         assert_eq!(default.avatar_key, None);
 
         assert!(!got[2].open);
+    }
+
+    #[test]
+    fn profile_where_user_removed_registry_install_is_marked_removed() {
+        let t = TempDir::new("removed");
+        let root = chrome_fixture(&t);
+        let kids = root.join("Profile 5");
+        fs::create_dir_all(&kids).unwrap();
+        fs::write(
+            kids.join("Preferences"),
+            json!({ "extensions": { "external_uninstalls": [EXT] } }).to_string(),
+        )
+        .unwrap();
+        let got = scan_browser("chrome", &[ProfileRoot::Chromium(root)], &mut ScanCache::default(), &[], Instant::now());
+        assert_eq!(got.iter().find(|p| p.dir == "Profile 5").unwrap().companion, ProfileCompanion::Removed);
+        assert_eq!(got.iter().find(|p| p.dir == "Default").unwrap().companion, ProfileCompanion::NotInstalled);
+        assert_eq!(serde_json::to_value(ProfileCompanion::Removed).unwrap(), "removed");
     }
 
     #[test]

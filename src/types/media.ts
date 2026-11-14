@@ -17,7 +17,12 @@ export type BrowsersUpdatePayload = {
 };
 
 /** Companion state inside one browser profile. Mirrors Rust `ProfileCompanion`. */
-export type ProfileCompanion = "notInstalled" | "disabled" | "installed";
+export type ProfileCompanion =
+  | "notInstalled"
+  | "disabled"
+  | "installed"
+  /** Not installed; the user removed a registry-installed copy here before. */
+  | "removed";
 
 /**
  * How a profile was tied to a companion connection:

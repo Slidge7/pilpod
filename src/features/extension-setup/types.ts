@@ -3,7 +3,7 @@
  * Keep the two in sync — the field names here are the serde camelCase output.
  */
 
-import type { ActivationState } from "../../types/media";
+import type { ActivationState, BrowserProfileInfo } from "../../types/media";
 
 export type { ActivationState };
 
@@ -91,6 +91,56 @@ export const EMPTY_OVERVIEW: SetupOverview = {
   anyActive: false,
 };
 
+// ── One-click install across profiles (Rust `quick_install`) ──────────────
+
+/** Mirrors `quick_install::InstallRoute`. */
+export type InstallRoute = "registry" | "storePage";
+
+/** Mirrors `quick_install::ProfileAction`: what happens in one ticked profile. */
+export type ProfileAction =
+  | "enablePrompt"
+  | "storePage"
+  | "extensionsPage"
+  | "alreadyInstalled"
+  | "unavailable";
+
+/** One browser in the install picker. Mirrors `quick_install::InstallTarget`. */
+export type InstallTarget = {
+  osBrowserId: string;
+  displayName: string;
+  iconUrl?: string | null;
+  canInstall: boolean;
+  /** One-click (registry) install is possible for this browser here. */
+  registryAvailable: boolean;
+  /** PilPod's registry key is in place for this browser. */
+  registryActive: boolean;
+  profiles: BrowserProfileInfo[];
+};
+
+/** What the user ticked for one browser. */
+export type InstallPick = { osBrowserId: string; profileDirs: string[] };
+
+export type ProfilePlan = { dir: string; name: string; action: ProfileAction };
+
+/** Mirrors `quick_install::BrowserPlan`. */
+export type BrowserPlan = {
+  osBrowserId: string;
+  route: InstallRoute;
+  /** Unticked profiles that would also be asked — why one-click wasn't used. */
+  registryBlockedBy: string[];
+  profiles: ProfilePlan[];
+};
+
+export type ProfileResult = ProfilePlan & { ok: boolean; error?: string };
+
+/** Mirrors `quick_install::BrowserResult`. */
+export type BrowserResult = {
+  osBrowserId: string;
+  route: InstallRoute;
+  registryError?: string;
+  profiles: ProfileResult[];
+};
+
 /** Tauri command names — one place to fix a typo. */
 export const SETUP_COMMANDS = {
   overview: "extension_setup_overview",
@@ -102,4 +152,8 @@ export const SETUP_COMMANDS = {
   cancel: "extension_setup_cancel",
   setDismissed: "extension_setup_set_dismissed",
   reset: "extension_setup_reset",
+  installTargets: "extension_install_targets",
+  installPreview: "extension_install_preview",
+  installApply: "extension_install_apply",
+  installStopAuto: "extension_install_stop_auto",
 } as const;

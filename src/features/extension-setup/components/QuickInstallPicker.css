@@ -1,0 +1,234 @@
+/* "Add the companion" — one card per browser. */
+.xs-qi {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+}
+
+.xs-qi__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pilpod-text);
+}
+
+.xs-qi__sub {
+  margin: 0.15rem 0 0;
+  font-size: 11.5px;
+  color: var(--pilpod-text-muted);
+}
+
+.xs-qi__unsupported {
+  margin: 0;
+  font-size: 11px;
+  color: var(--pilpod-text-muted);
+}
+
+/* ── Browser card ─────────────────────────────────────────────────────────── */
+
+.xs-ic {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.7rem 0.75rem;
+  border: 1px solid var(--pilpod-glass-float-border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--pilpod-bg-muted) 45%, transparent);
+}
+
+.xs-ic__head {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 26px;
+}
+
+.xs-ic__icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+
+.xs-ic__icon--blank {
+  display: inline-block;
+  background: var(--pilpod-border-muted);
+}
+
+.xs-ic__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pilpod-text);
+}
+
+.xs-ic__chip {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--pilpod-accent-blue-ring);
+  border-radius: 999px;
+  color: var(--pilpod-accent-blue);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.xs-ic__spacer {
+  flex: 1;
+}
+
+.xs-ic__small {
+  padding: 0.15rem 0.5rem;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.xs-ic__profiles {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.xs-ic__profile {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 32px;
+  padding: 0.15rem 0.3rem;
+  border-radius: 8px;
+}
+
+.xs-ic__profile:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.xs-ic__profile input[type="checkbox"] {
+  flex-shrink: 0;
+  margin: 0;
+}
+
+.xs-ic__mark {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  margin: 0 3px;
+  border-radius: 50%;
+  background: var(--pilpod-border-muted);
+}
+
+.xs-ic__mark--on {
+  background: var(--pilpod-accent-blue);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--pilpod-accent-blue) 22%, transparent);
+}
+
+.xs-ic__who {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+label.xs-ic__who {
+  cursor: pointer;
+}
+
+.xs-ic__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.xs-ic__pname,
+.xs-ic__meta {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.xs-ic__pname {
+  font-size: 12px;
+  color: var(--pilpod-text);
+}
+
+.xs-ic__meta {
+  font-size: 10.5px;
+  color: var(--pilpod-text-muted);
+}
+
+.xs-ic__status {
+  flex-shrink: 0;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 10.5px;
+}
+
+.xs-ic__status--ok {
+  color: var(--pilpod-accent-blue);
+}
+
+.xs-ic__status--wait {
+  color: var(--pilpod-text-secondary);
+}
+
+.xs-ic__status--warn {
+  color: var(--pilpod-playback-red);
+}
+
+.xs-ic__status--muted {
+  color: var(--pilpod-text-muted);
+}
+
+.xs-ic__note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--pilpod-text-secondary);
+}
+
+.xs-ic__foot {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.xs-ic__feedback {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.1rem;
+  padding: 0.4rem 0.55rem;
+  border-left: 3px solid var(--pilpod-accent-blue);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--pilpod-accent-blue) 9%, transparent);
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--pilpod-text-secondary);
+}
+
+.xs-ic__feedback strong {
+  font-size: 11.5px;
+  color: var(--pilpod-text);
+}
+
+.xs-ic__feedback--error {
+  border-left-color: var(--pilpod-playback-red);
+  background: color-mix(in srgb, var(--pilpod-playback-red) 9%, transparent);
+}
+
+.xs-ic__feedback--info {
+  border-left-color: var(--pilpod-text-muted);
+  background: color-mix(in srgb, var(--pilpod-text-muted) 9%, transparent);
+}
+
+.xs-ic__confirm {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 11px;
+  color: var(--pilpod-text-secondary);
+}

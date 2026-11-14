@@ -183,6 +183,33 @@ pub struct CompanionMarker {
     pub uninstall_url: Option<String>,
 }
 
+/// Did the user remove a registry-installed companion in this profile?
+///
+/// Chromium records that per profile so it never reinstalls the extension from
+/// the registry there again: newer builds keep the id in
+/// `extensions.external_uninstalls`, older ones set the extension's `state` to
+/// `EXTERNAL_EXTENSION_UNINSTALLED` (2). Either one, in either prefs file.
+/// Only the store id can be registry-installed, so only it is checked.
+pub fn external_uninstall_recorded(profile: &Path) -> bool {
+    ["Secure Preferences", "Preferences"].iter().any(|name| {
+        read_json(&profile.join(name)).is_some_and(|v| external_uninstall_in(&v))
+    })
+}
+
+fn external_uninstall_in(prefs: &Value) -> bool {
+    let listed = prefs
+        .pointer("/extensions/external_uninstalls")
+        .and_then(Value::as_array)
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(config::EXTENSION_ID)));
+    let state_two = prefs
+        .pointer("/extensions/settings")
+        .and_then(|s| s.get(config::EXTENSION_ID))
+        .and_then(|e| e.get("state"))
+        .and_then(Value::as_i64)
+        == Some(2);
+    listed || state_two
+}
+
 /// Like [`probe_profile`], but keeps the uninstall URL. Same preference
 /// (enabled first, then the store build).
 pub fn probe_profile_marker(profile: &Path) -> Option<CompanionMarker> {
@@ -468,5 +495,27 @@ mod tests {
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": { "location": 1, "uninstall_url": "https://x" }
         }));
         assert_eq!(probe_profile_marker(&p), None);
+    }
+
+    #[test]
+    fn external_uninstall_is_read_from_list_or_legacy_state() {
+        let t = TempDir::new("ext-uninst");
+        let listed = t.0.join("Default");
+        fs::create_dir_all(&listed).unwrap();
+        fs::write(
+            listed.join("Preferences"),
+            json!({ "extensions": { "external_uninstalls": ["other", ID] } }).to_string(),
+        )
+        .unwrap();
+        assert!(external_uninstall_recorded(&listed));
+
+        let legacy = t.0.join("Profile 2");
+        write_prefs(&legacy, "Secure Preferences", json!({ ID: { "state": 2 } }));
+        assert!(external_uninstall_recorded(&legacy));
+
+        let clean = t.0.join("Profile 3");
+        write_prefs(&clean, "Secure Preferences", json!({ ID: store_entry() }));
+        assert!(!external_uninstall_recorded(&clean));
+        assert!(!external_uninstall_recorded(&t.0.join("Missing")));
     }
 }

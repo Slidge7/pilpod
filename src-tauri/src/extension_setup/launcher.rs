@@ -70,8 +70,12 @@ impl BrowserOps for SystemOps {
         if let Some(p) = profile_dir {
             cmd.arg(format!("--profile-directory={p}"));
         }
-        cmd.arg(url)
-            .spawn()
+        // An empty URL just opens (or focuses) the profile — used after a
+        // registry install, where the browser shows its own enable prompt.
+        if !url.is_empty() {
+            cmd.arg(url);
+        }
+        cmd.spawn()
             .map(|_| ())
             .map_err(|e| format!("could not launch {}: {e}", exe.display()))
     }

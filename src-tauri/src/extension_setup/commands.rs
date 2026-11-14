@@ -18,6 +18,11 @@ use crate::browser_detector::DetectedBrowsersState;
 
 use super::install_probe::{self, CompanionInstall};
 use super::launcher::{BrowserOps, SystemOps};
+use super::quick_install::{
+    self, BrowserCaps, BrowserPlan, BrowserResult, InstallPick, InstallTarget, RegistryOps,
+    SystemRegistry,
+};
+use crate::browser_profiles::{BrowserProfileInfo, ProfileCompanion};
 use super::service::{self, BrowserFacts, ConnectOutcome, SetupGateState, SetupOverview};
 use super::{now_ms, ActivationStoreHandle};
 
@@ -219,4 +224,137 @@ pub fn extension_setup_reset(
     with_store(&state, |store| {
         service::reset_browser(store, &browser_id, now_ms())
     })
+}
+
+// ── One-click install across profiles (see `quick_install`) ────────────────
+
+/// The registry route is possible for this browser in this build.
+fn registry_available(os_browser_id: &str) -> bool {
+    quick_install::registry_extensions_key(os_browser_id).is_some()
+        && !std::env::current_exe()
+            .map(|p| quick_install::running_packaged(&p))
+            .unwrap_or(false)
+}
+
+fn caps_for(os_browser_id: &str) -> BrowserCaps {
+    let can_install = super::engine::engine_for(os_browser_id).is_some_and(|e| e.can_install());
+    let registry_available = registry_available(os_browser_id);
+    BrowserCaps {
+        can_install,
+        registry_available,
+        registry_active: registry_available && SystemRegistry.is_registered(os_browser_id),
+    }
+}
+
+/// The browser's profiles, or one stand-in when it keeps no profile list.
+fn profiles_for(
+    os_browser_id: &str,
+    snapshot: &crate::browser_profiles::ProfilesByBrowser,
+) -> Vec<BrowserProfileInfo> {
+    match snapshot.get(os_browser_id) {
+        Some(list) if !list.is_empty() => list.clone(),
+        _ => {
+            let companion = match install_probe::InstallState::of(companion_cached(os_browser_id).as_ref()) {
+                install_probe::InstallState::NotInstalled => ProfileCompanion::NotInstalled,
+                install_probe::InstallState::Disabled => ProfileCompanion::Disabled,
+                install_probe::InstallState::Installed => ProfileCompanion::Installed,
+            };
+            vec![quick_install::fallback_profile(companion)]
+        }
+    }
+}
+
+fn plans_for(picks: &[InstallPick]) -> Vec<BrowserPlan> {
+    let snapshot = crate::browser_profiles::snapshot();
+    picks
+        .iter()
+        .filter(|p| !p.profile_dirs.is_empty())
+        .map(|p| {
+            let profiles = profiles_for(&p.os_browser_id, &snapshot);
+            quick_install::plan_browser(&p.os_browser_id, caps_for(&p.os_browser_id), &profiles, &p.profile_dirs)
+        })
+        .collect()
+}
+
+/// Every detected browser with its profiles, for the install picker.
+/// Browsers that can install the companion first, then by name.
+#[tauri::command]
+pub fn extension_install_targets(detected: State<'_, DetectedBrowsersState>) -> Vec<InstallTarget> {
+    let snapshot = crate::browser_profiles::snapshot();
+    let cached = detected.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut targets: Vec<InstallTarget> = cached
+        .into_iter()
+        .map(|d| {
+            let caps = caps_for(&d.id);
+            InstallTarget {
+                icon_url: crate::browser_icon::data_url_for_browser(&d.id),
+                can_install: caps.can_install,
+                registry_available: caps.registry_available,
+                registry_active: caps.registry_active,
+                profiles: profiles_for(&d.id, &snapshot),
+                display_name: d.display_name,
+                os_browser_id: d.id,
+            }
+        })
+        .collect();
+    targets.sort_by(|a, b| {
+        (!a.can_install, a.display_name.to_lowercase()).cmp(&(!b.can_install, b.display_name.to_lowercase()))
+    });
+    targets
+}
+
+/// What [`extension_install_apply`] would do for these ticks — the picker
+/// shows it live, so the user knows before clicking whether every profile
+/// will be asked.
+#[tauri::command]
+pub fn extension_install_preview(picks: Vec<InstallPick>) -> Vec<BrowserPlan> {
+    plans_for(&picks)
+}
+
+/// Install into the ticked profiles: the registry key where the plan allows it
+/// (no browser is opened — it asks on next use), the store page otherwise. Marks each browser as setting up,
+/// so the existing handshake flips it to Active once the companion connects.
+#[tauri::command]
+pub fn extension_install_apply(
+    state: State<'_, ActivationStoreHandle>,
+    picks: Vec<InstallPick>,
+) -> Result<Vec<BrowserResult>, String> {
+    invalidate_disk_scan_cache();
+    let ops = SystemOps;
+    let mut results = Vec::new();
+    for plan in plans_for(&picks) {
+        let os_id = plan.os_browser_id.clone();
+        let exe = ops.resolve_exe(&os_id);
+        let extensions_page = super::engine::engine_for(&os_id).and_then(|e| e.extensions_page);
+        let result = quick_install::apply_plan(&plan, &SystemRegistry, extensions_page, |url, dir| {
+            let exe = exe
+                .as_ref()
+                .ok_or_else(|| format!("{os_id} is not installed on this machine"))?;
+            ops.open_url_in_profile(exe, url, dir)
+        });
+        // Anything actually set in motion (registry key written, or a page
+        // opened) puts the browser in "setting up", so the existing handshake
+        // flips it to Active once the companion connects.
+        let started = result.profiles.iter().any(|p| {
+            p.ok && !matches!(
+                p.action,
+                quick_install::ProfileAction::AlreadyInstalled | quick_install::ProfileAction::Unavailable
+            )
+        });
+        if started {
+            with_store(&state, |store| {
+                store.apply(&os_id, super::ActivationEvent::SetupStarted, now_ms())
+            })?;
+        }
+        results.push(result);
+    }
+    Ok(results)
+}
+
+/// Remove PilPod's registry key for a browser. The browser then uninstalls the
+/// registry-installed companion from every profile; store installs stay.
+#[tauri::command]
+pub fn extension_install_stop_auto(browser_id: String) -> Result<(), String> {
+    invalidate_disk_scan_cache();
+    SystemRegistry.unregister(&browser_id)
 }

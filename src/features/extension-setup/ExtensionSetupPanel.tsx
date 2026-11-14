@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import "./ExtensionSetup.css";
 import { BrowserSetupCard } from "./components/BrowserSetupCard";
 import { SetupGuide } from "./components/SetupGuide";
+import { QuickInstallPicker } from "./components/QuickInstallPicker";
 import type { ExtensionSetupApi } from "./hooks/useExtensionSetup";
 
 /**
@@ -79,6 +80,9 @@ export function ExtensionSetupPanel({
           Set it up in each browser you want to use.
         </p>
       </header>
+
+      {/* Pick profiles and add the companion in one go (one-click where possible). */}
+      <QuickInstallPicker onApplied={() => void api.refresh()} />
 
       {loading && overview.browsers.length === 0 ? (
         <p className="xs-empty">Looking for browsers…</p>

@@ -30,6 +30,30 @@ pub fn get_browsers() -> BrowsersUpdatePayload {
 }
 
 #[tauri::command]
+pub fn extension_install_targets() -> Vec<crate::extension_setup::quick_install::InstallTarget> {
+    Vec::new()
+}
+
+#[tauri::command]
+pub fn extension_install_preview(
+    _picks: Vec<crate::extension_setup::quick_install::InstallPick>,
+) -> Vec<crate::extension_setup::quick_install::BrowserPlan> {
+    Vec::new()
+}
+
+#[tauri::command]
+pub fn extension_install_apply(
+    _picks: Vec<crate::extension_setup::quick_install::InstallPick>,
+) -> Result<Vec<crate::extension_setup::quick_install::BrowserResult>, String> {
+    Err("PilPod requires Windows".into())
+}
+
+#[tauri::command]
+pub fn extension_install_stop_auto(_browser_id: String) -> Result<(), String> {
+    Err("PilPod requires Windows".into())
+}
+
+#[tauri::command]
 pub fn open_browser_profile(
     _os_browser_id: String,
     _profile_dir: String,

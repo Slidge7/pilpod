@@ -308,3 +308,59 @@ Both now share one exported type. Worth grepping for further structural copies.
 | Edge blocks other-store extensions by default | `NeedsOptIn` pre-step with its own diagram; detected from the catalog, not hardcoded in the UI |
 | Launching a browser exe with a URL may open in an existing window of a *different* profile | Accepted — verification is per browser, not per profile; step 3 confirms reality |
 | Store review pulls the item | `config.rs` single constant + `Unsupported` fallback copy |
+
+---
+
+## One-click install across profiles (2026-11-13)
+
+Browser setup opens with **Add the companion**: one card per detected browser,
+each with its profiles (name, avatar, account, live state), its own install
+button and its own feedback. No multi-browser install. Rust
+(`extension_setup/quick_install.rs`) plans and runs each card's action.
+
+**Card types**
+- **One-click — Chrome.** One switch for the whole browser: *Install in Google
+  Chrome* writes `HKCU\Software\Google\Chrome\Extensions\<id>` with
+  `update_url = https://clients2.google.com/service/update2/crx` and **opens
+  nothing**. Chrome watches the key while running and reads it at startup, then
+  installs the companion switched off and asks to enable it. Each profile's line
+  follows along: *Arrives next time you open Chrome* → *Waiting — click
+  "Enable"* → *Added*. Verified in Chromium source that the key reaches every
+  profile (`ExternalProviderManager` is a per-profile KeyedService →
+  `CreateExternalProviders(profile)`, gated only by `BlockExternalExtensions`;
+  `ExternalInstallManager` prompts per profile) — hence one switch, not ticks.
+  A failed registry write is reported; it does not fall back to opening pages.
+- **Store page — every other browser** (and Chrome in MSIX builds): tick
+  profiles or *Select all*; the button says *Open store page (N)* and opens the
+  listing in each (`--profile-directory`). No silent method is verified for them.
+- Per-profile fixes, opened only on click and labelled as such: *Turn on…*
+  (installed but off → extensions page), *Store page…* (the user removed a
+  registry install there before — `extensions.external_uninstalls` / legacy
+  `state: 2` — so Chrome won't reinstall it from the registry).
+- **Stop one-click** (with confirm) deletes the key; Chrome then removes the
+  registry-installed copies. Store installs stay.
+
+**Why not Edge / others via registry:** Edge documents only HKLM (admin, all
+Windows users); Chromium's HKCU read is confirmed for Chrome's path only. Add a
+browser to `registry_extensions_key` once tested on a real machine.
+
+**MSIX:** packaged builds write HKCU into a private virtual hive browsers never
+see, so Chrome falls back to the store-page card when running from `WindowsApps`.
+
+**No uninstall hook (deliberate):** Tauri's NSIS installer runs the old
+uninstaller — `NSIS_HOOK_PREUNINSTALL` included, not guarded by update mode —
+on a manual reinstall, so deleting the key there would strip the companion from
+every profile on reinstall. PilPod records what it registered in
+`HKCU\Software\PilPod\CompanionAutoInstall`.
+
+**Windows test checklist**
+1. Chrome closed, 2+ profiles without the companion → *Install in Google
+   Chrome* → Chrome does **not** open; feedback says what to do next.
+2. Open Chrome → each profile asks to enable; the card updates within ~3 s.
+3. Remove the registry-installed copy in one profile → it shows *Removed here
+   before* with *Store page…*.
+4. *Stop one-click* → Chrome removes the registry-installed copies.
+5. Brave/Edge card: *Select all* → *Open store page (N)* opens the listing in
+   each selected profile.
+6. After enabling, turn on the desktop connection in the companion (existing
+   Connect flow) — the row goes Active.

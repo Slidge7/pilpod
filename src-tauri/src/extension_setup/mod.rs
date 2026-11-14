@@ -35,6 +35,7 @@ pub mod config;
 pub mod engine;
 pub mod install_probe;
 pub mod launcher;
+pub mod quick_install;
 pub mod service;
 pub mod store;
 pub mod verify;
