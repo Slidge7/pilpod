@@ -152,6 +152,9 @@ pub fn convert_tab(post: BrowserTabPost, browser_id: &str) -> BrowserTab {
             can_next: m.can_next,
             can_prev: m.can_prev,
             in_pip: m.in_pip,
+            video_id: String::new(),
+            channel_id: String::new(),
+            channel_name: String::new(),
         }),
         browser_id: browser_id.to_string(),
     }

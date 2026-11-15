@@ -218,6 +218,9 @@ impl InAppSession {
                 can_next: false,
                 can_prev: false,
                 in_pip: self.in_pip,
+                video_id: String::new(),
+                channel_id: String::new(),
+                channel_name: String::new(),
             }),
             browser_id: INAPP_BROWSER_ID.into(),
         }

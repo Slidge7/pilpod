@@ -1,4 +1,5 @@
-/* Blocked panel (main window) — builds on the History panel's toolbar/search. */
+/* Blocked panel (main window) — builds on the History panel's toolbar/search.
+   Rows list title keywords, channels and videos; see BlockedPanel.tsx. */
 
 .pilpod-blk-count {
   margin-left: 5px;
@@ -85,6 +86,102 @@
 .pilpod-blk-kind--skipped {
   color: #ff8a80;
   background: rgba(255, 82, 82, 0.14);
+}
+
+/* ── Groups on the Blocked tab (keywords / channels / videos) ─────────── */
+.pilpod-blk-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pilpod-blk-group__head {
+  display: flex;
+  align-items: center;
+  margin: 4px 2px 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pilpod-text-muted);
+}
+
+/* How long a rule still holds; timed ones stand out from "Forever". */
+.pilpod-blk-expiry {
+  font-variant-numeric: tabular-nums;
+}
+
+.pilpod-blk-expiry--timed {
+  color: var(--pilpod-accent-blue);
+  font-weight: 600;
+}
+
+/* ── "Skip videos whose title contains…" ──────────────────────────────── */
+.pilpod-blk-kw {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 10px;
+  border: 1px solid var(--pilpod-glass-float-border);
+  background: var(--pilpod-glass-tint);
+}
+
+.pilpod-blk-kw__label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--pilpod-text-secondary, var(--pilpod-text));
+}
+
+.pilpod-blk-kw__row {
+  display: flex;
+  gap: 6px;
+}
+
+.pilpod-blk-kw__input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--pilpod-border-muted);
+  background: var(--pilpod-bg-elevated);
+  color: var(--pilpod-text);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.pilpod-blk-kw__input:focus {
+  border-color: var(--pilpod-accent-blue-ring, var(--pilpod-accent-blue));
+}
+
+.pilpod-blk-kw__select {
+  flex: none;
+}
+
+.pilpod-blk-kw__add {
+  flex: none;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 82, 82, 0.35);
+  border-radius: 7px;
+  background: rgba(255, 82, 82, 0.14);
+  color: #ff8a80;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pilpod-blk-kw__add:hover:not(:disabled) {
+  background: rgba(255, 82, 82, 0.24);
+}
+
+.pilpod-blk-kw__add:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.pilpod-blk-kw__error {
+  font-size: 11px;
+  color: var(--pilpod-error-text, #ff8a80);
 }
 
 .pilpod-blk-empty {

@@ -1,5 +1,12 @@
 import type { BrowserTab } from "../../../types/media";
-import { IconBookmark, IconBookmarkFilled, IconSliders } from "../../../shared/ui/icons";
+import { IconBlock, IconBookmark, IconBookmarkFilled, IconSliders } from "../../../shared/ui/icons";
+import {
+  BLOCK_MENU_MAX_HEIGHT,
+  BLOCK_MENU_WIDTH,
+  BlockMenu,
+  blockFromTab,
+  type BlockTarget,
+} from "../../youtube-block";
 import { Popover, usePopover } from "../ui/Popover";
 import { SaveTargetsPanel } from "./SaveTargetsPanel";
 import { TabControlPanel } from "./TabControlPanel";
@@ -7,6 +14,7 @@ import "./Tabs.css";
 
 const SAVE_SIZE = { width: 280, height: 440 };
 const CONTROLS_SIZE = { width: 400, height: 300 };
+const BLOCK_SIZE = { width: BLOCK_MENU_WIDTH, height: BLOCK_MENU_MAX_HEIGHT };
 
 /**
  * The save button on a tab: filled when the tab is bookmarked, and the way
@@ -41,6 +49,37 @@ export function SaveTabButton({
       </button>
       <Popover {...p} width={SAVE_SIZE.width} label="Save this tab">
         <SaveTargetsPanel tab={tab} browserId={browserId} isMedia={isMedia} />
+      </Popover>
+    </>
+  );
+}
+
+/**
+ * The block button on a YouTube tab: block this video or its whole channel,
+ * for 1 hour … forever. Render it only when `blockTargetOf(tab)` is non-null.
+ */
+export function BlockTabButton({ target, browserName }: { target: BlockTarget; browserName: string }) {
+  const p = usePopover(BLOCK_SIZE);
+  return (
+    <>
+      <button
+        ref={p.anchorRef}
+        type="button"
+        className="sky-icon-btn sky-icon-btn--danger"
+        title="Block this video or its channel"
+        aria-label="Block this video or its channel"
+        aria-haspopup="dialog"
+        aria-expanded={p.open}
+        onClick={p.toggle}
+      >
+        <IconBlock />
+      </button>
+      <Popover {...p} width={BLOCK_SIZE.width} label="Block on YouTube">
+        <BlockMenu
+          target={target}
+          onConfirm={(scope, duration) => blockFromTab(target, scope, duration, browserName)}
+          onClose={p.close}
+        />
       </Popover>
     </>
   );

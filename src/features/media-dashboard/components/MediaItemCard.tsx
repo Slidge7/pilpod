@@ -1,4 +1,4 @@
-import { BlockVideoButton } from "../../youtube-block";
+import { BlockButton } from "../../youtube-block";
 import "./MediaItemCard.css";
 import {
   useState,
@@ -582,9 +582,8 @@ export function MediaItemCard({
                   <IconPip />
                 </button>
               ) : null}
-              <BlockVideoButton
-                url={tab.url}
-                title={tab.media?.title?.trim() || tab.title}
+              <BlockButton
+                tab={tab}
                 browserName={browserDisplayName}
                 className="pilpod-media-item__icon-btn pilpod-media-item__transport-btn pilpod-media-item__icon-btn--danger"
               />

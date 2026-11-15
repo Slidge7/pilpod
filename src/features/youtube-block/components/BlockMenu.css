@@ -1,0 +1,193 @@
+/* Block menu — "what to block, and for how long". Shared by the dashboard
+   (portalled to <body>) and Sky (inside .sky-popover), so it uses only the
+   shared --pilpod tokens. */
+
+/* Portalled out of the scrollable tab panels so `overflow` can't clip it; the
+   anchoring hook writes `top`/`left`. Same layer as the save menu. */
+.pilpod-blk-menu-layer {
+  position: fixed;
+  z-index: 50;
+}
+
+.pilpod-blk-menu {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  border-radius: 12px;
+  border: 1px solid var(--pilpod-border);
+  background: var(--pilpod-bg-elevated);
+  box-shadow: 0 8px 24px rgb(15 23 42 / 0.18);
+  color: var(--pilpod-text);
+  overflow: hidden;
+}
+
+/* Inside Sky's popover the popover already draws the box. */
+.sky-popover .pilpod-blk-menu {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.pilpod-blk-menu__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border-bottom: 1px solid var(--pilpod-border-muted);
+}
+
+.pilpod-blk-menu__close {
+  border: none;
+  background: transparent;
+  color: var(--pilpod-text-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pilpod-blk-menu__targets {
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+}
+
+.pilpod-blk-menu__target {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.pilpod-blk-menu__target:hover {
+  background: var(--pilpod-bg-row-hover);
+}
+
+.pilpod-blk-menu__radio {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid var(--pilpod-text-subtle);
+  box-sizing: border-box;
+}
+
+.pilpod-blk-menu__target[aria-checked="true"] .pilpod-blk-menu__radio {
+  border: 4px solid var(--pilpod-accent-blue);
+}
+
+.pilpod-blk-menu__target-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pilpod-blk-menu__target-label {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.pilpod-blk-menu__target-detail {
+  font-size: 11px;
+  color: var(--pilpod-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pilpod-blk-menu__note {
+  margin: 2px 8px 4px 30px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--pilpod-text-subtle);
+}
+
+.pilpod-blk-menu__section-label {
+  padding: 6px 12px 4px;
+  border-top: 1px solid var(--pilpod-border-muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--pilpod-text-muted);
+}
+
+.pilpod-blk-menu__durations {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  padding: 0 10px 8px;
+}
+
+.pilpod-blk-menu__duration {
+  padding: 5px 0;
+  border: 1px solid var(--pilpod-border-muted);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pilpod-text-secondary, var(--pilpod-text));
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pilpod-blk-menu__duration:hover {
+  background: var(--pilpod-bg-row-hover);
+}
+
+.pilpod-blk-menu__duration[aria-checked="true"] {
+  border-color: var(--pilpod-accent-blue);
+  background: var(--pilpod-accent-blue-muted, var(--pilpod-bg-row-hover));
+  color: var(--pilpod-text);
+}
+
+.pilpod-blk-menu__foot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 10px;
+  border-top: 1px solid var(--pilpod-border-muted);
+}
+
+.pilpod-blk-menu__confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border: 1px solid rgba(255, 82, 82, 0.35);
+  border-radius: 8px;
+  background: rgba(255, 82, 82, 0.14);
+  color: #ff8a80;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pilpod-blk-menu__confirm:hover:not(:disabled) {
+  background: rgba(255, 82, 82, 0.24);
+}
+
+.pilpod-blk-menu__confirm:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.pilpod-blk-menu__error {
+  font-size: 11px;
+  color: var(--pilpod-error-text, #ff8a80);
+}
+
+.pilpod-blk-menu :is(button):focus-visible {
+  outline: 2px solid var(--pilpod-accent-blue);
+  outline-offset: 1px;
+}

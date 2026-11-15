@@ -10,7 +10,6 @@ import {
   useTabCloseConfirm,
 } from "../../../../media-dashboard";
 import {
-  IconBlock,
   IconOpenInTab,
   IconPause,
   IconPin,
@@ -28,9 +27,9 @@ import {
   tabLifecycle,
 } from "../lib/tabCard";
 import { TabThumbnail } from "./TabThumbnail";
-import { SaveTabButton, TabControlsButton } from "../../../tabs/TabMenus";
+import { BlockTabButton, SaveTabButton, TabControlsButton } from "../../../tabs/TabMenus";
 import { isSavableUrl } from "../../../tabs/lib/controls";
-import { isBlockableUrl, youtubeBlockApi } from "../../../../youtube-block";
+import { blockTargetOf } from "../../../../youtube-block";
 
 type Props = {
   tab: BrowserTab;
@@ -64,7 +63,7 @@ function TabCardView({
   actions,
 }: Props) {
   const savable = isSavableUrl(tab.url);
-  const blockable = isBlockableUrl(tab.url);
+  const blockTarget = blockTargetOf(tab);
   const media = tab.media ?? null;
   const playing = isTabPlaying(tab);
   const controllable = tabHasMediaControls(tab);
@@ -203,21 +202,7 @@ function TabCardView({
           </button>
         ) : null}
         <span className="sky-card__spacer" />
-        {blockable ? (
-          <button
-            type="button"
-            className="sky-icon-btn sky-icon-btn--danger"
-            onClick={() =>
-              void youtubeBlockApi
-                .add({ url: tab.url, title: media?.title?.trim() || tab.title, browserName })
-                .catch((err: unknown) => console.error("[sky] block video:", err))
-            }
-            title="Block this video — it is skipped whenever it plays out of focus"
-            aria-label="Block this video"
-          >
-            <IconBlock />
-          </button>
-        ) : null}
+        {blockTarget ? <BlockTabButton target={blockTarget} browserName={browserName} /> : null}
         {savable ? (
           <SaveTabButton tab={tab} browserId={browserId} saved={saved} isMedia={controllable || Boolean(media)} />
         ) : null}

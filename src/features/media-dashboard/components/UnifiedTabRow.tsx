@@ -1,4 +1,4 @@
-import { BlockVideoButton } from "../../youtube-block";
+import { BlockButton } from "../../youtube-block";
 import "./UnifiedTabRow.css";
 import type { ReactNode } from "react";
 import type { AudioSessionInfoDto, BrowserTab } from "../../../types/media";
@@ -207,9 +207,8 @@ export function UnifiedTabRow({
             </button>
           ) : null}
 
-          <BlockVideoButton
-            url={tab.url}
-            title={tab.media?.title?.trim() || tab.title}
+          <BlockButton
+            tab={tab}
             browserName={browserDisplayName}
             className="pilpod-control-card__icon-act pilpod-control-card__icon-act--cl"
           />

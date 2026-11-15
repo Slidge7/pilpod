@@ -138,7 +138,9 @@ macro_rules! pilpod_invoke_handler {
             history_open_cmds::history_open,
             // YouTube blocker is platform-neutral; enforcement rides the bridge.
             crate::youtube_block::youtube_block_get_state,
-            crate::youtube_block::youtube_block_add,
+            crate::youtube_block::youtube_block_add_video,
+            crate::youtube_block::youtube_block_add_channel,
+            crate::youtube_block::youtube_block_add_keyword,
             crate::youtube_block::youtube_block_remove,
             crate::youtube_block::youtube_block_clear_history,
             player_cmds::player_get_state,

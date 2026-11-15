@@ -63,7 +63,7 @@ export const SECTIONS: readonly SectionDef[] = [
   section({
     id: "blocked",
     label: "Blocked",
-    description: "YouTube videos you blocked, and what was skipped",
+    description: "YouTube videos, channels and title keywords you blocked",
     Icon: IconBlock,
     load: () => import("../sections/blocked/BlockedSection"),
   }),

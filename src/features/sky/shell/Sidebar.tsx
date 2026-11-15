@@ -19,7 +19,7 @@ export function Sidebar() {
   const counts: Record<SectionId, number | null> = {
     live: stats.tabs,
     history: null,
-    blocked: youtubeBlock.state.blocked.length,
+    blocked: youtubeBlock.state.rules.length,
     bookmarks: vault.bookmarks.length,
     playlists: vault.playlists.length,
     settings: null,

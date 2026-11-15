@@ -69,6 +69,14 @@ pub struct TabMediaState {
     /// True when this tab's video is currently in a Picture-in-Picture window.
     #[serde(default)]
     pub in_pip: bool,
+    /// YouTube only (omitted otherwise): the video `title` and the channel
+    /// fields describe — compare with the URL's video before trusting them.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub video_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub channel_id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub channel_name: String,
 }
 
 fn default_tab_volume() -> f64 {

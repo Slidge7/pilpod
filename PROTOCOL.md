@@ -68,8 +68,16 @@ tab** when any field changes — per-field diffing is not worth the JS CPU.
      "duration":215.0,"currentTime":12.3,
      "tabVolume":100,"tabMuted":false,
      "canSeek":true,"canPip":true,"canNext":false,"canPrev":false,
-     "inPip":false } }   // inPip: video is currently in a Picture-in-Picture window
+     "inPip":false,      // inPip: video is currently in a Picture-in-Picture window
+     // YouTube only, each omitted when unknown:
+     "videoId":"dQw4w9WgXcQ",              // the video title/channel describe
+     "channelId":"UCuAXFkgsw1L7xaCfnd5JJOw","channelName":"…" } }
 ```
+
+`videoId` can briefly differ from the video in `url` while YouTube navigates
+in-page (the URL changes first). The desktop app uses `title`/`channelId` for
+channel and title-keyword block rules **only when `videoId` equals the URL's
+video**, so stale metadata is never acted on.
 
 ---
 

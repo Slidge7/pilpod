@@ -154,4 +154,12 @@ export type TabMedia = {
   canNext?: boolean;
   canPrev?: boolean;
   inPip?: boolean;
+  /**
+   * YouTube only: the video `title` and the channel fields describe. Can lag
+   * the tab URL for a moment during in-page navigation — compare first.
+   */
+  videoId?: string;
+  /** YouTube only: channel id (`UC…`) of `videoId`. */
+  channelId?: string;
+  channelName?: string;
 };

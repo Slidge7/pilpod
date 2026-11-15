@@ -401,6 +401,29 @@
     });
   }
 
+  // ── click on the video = play/pause ─────────────────────────────────────
+  // Once locked, the media element is the only thing on the page that still
+  // receives pointer events (see `.pilpod-stage` in cinema.css). Catch the
+  // click in the capture phase on window — registered before any site script —
+  // so the site never sees it, and toggle playback ourselves.
+  function onStageClick(e) {
+    if (ownPage() || !document.documentElement) return;
+    if (!document.documentElement.classList.contains('pilpod-locked')) return;
+    var media = stage();
+    if (!media || !e.target || (e.target !== media && !media.contains(e.target))) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.type !== 'click' || e.button !== 0) return;
+    try {
+      if (media.paused) { media.play().catch(function () {}); } else { media.pause(); }
+    } catch (err) {}
+    reportState();
+  }
+  // Sites also toggle on press/release, or go fullscreen on double-click — keep
+  // all of those out too, or one click would toggle twice and cancel itself.
+  ['click', 'dblclick', 'auxclick', 'pointerdown', 'pointerup', 'mousedown', 'mouseup']
+    .forEach(function (type) { window.addEventListener(type, onStageClick, true); });
+
   function boot() {
     if (ownPage()) return;
     adapter = ADAPTERS.find(location.hostname);

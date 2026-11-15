@@ -9,7 +9,8 @@ pub const SKIP_COOLDOWN_MS: u128 = 2_500;
 /// fall back to closing the tab.
 pub const MAX_NEXT_ATTEMPTS: u32 = 2;
 
-fn valid_id(s: &str) -> bool {
+/// An 11-character YouTube video id.
+pub fn valid_video_id(s: &str) -> bool {
     s.len() == 11 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
@@ -53,12 +54,42 @@ pub fn video_id(url: &str) -> Option<String> {
     } else {
         None
     };
-    candidate.filter(|id| valid_id(id)).map(str::to_owned)
+    candidate.filter(|id| valid_video_id(id)).map(str::to_owned)
 }
 
 /// Canonical watch URL for a video id (what the blocked list links to).
 pub fn watch_url(video_id: &str) -> String {
     format!("https://www.youtube.com/watch?v={video_id}")
+}
+
+/// A YouTube channel id: `UC` followed by 22 URL-safe base64 characters.
+pub fn valid_channel_id(s: &str) -> bool {
+    s.len() == 24
+        && s.starts_with("UC")
+        && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Canonical page of a channel id.
+pub fn channel_url(channel_id: &str) -> String {
+    format!("https://www.youtube.com/channel/{channel_id}")
+}
+
+/// Longest title keyword accepted, in characters.
+pub const MAX_PHRASE_CHARS: usize = 100;
+
+/// The form titles and keywords are compared in: lower-cased, with every run
+/// of whitespace collapsed to one space. `"  Lo-Fi   BEATS "` → `"lo-fi beats"`.
+pub fn normalize_phrase(s: &str) -> String {
+    s.split_whitespace()
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// A keyword as the user typed it, tidied for display: trimmed, inner
+/// whitespace collapsed, case kept.
+pub fn display_phrase(s: &str) -> String {
+    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// A tab title without YouTube's decoration: `"(3) Song - YouTube"` → `"Song"`.
@@ -171,6 +202,24 @@ mod tests {
         assert_eq!(choose_action(true, MAX_NEXT_ATTEMPTS), SkipAction::Next);
         assert_eq!(choose_action(true, MAX_NEXT_ATTEMPTS + 1), SkipAction::Close);
         assert_eq!(choose_action(false, 1), SkipAction::Close);
+    }
+
+    #[test]
+    fn channel_ids_are_validated() {
+        assert!(valid_channel_id("UCuAXFkgsw1L7xaCfnd5JJOw"));
+        assert!(valid_channel_id("UC-_aaaaaaaaaaaaaaaaaaaa"));
+        for bad in ["", "UC", "uCuAXFkgsw1L7xaCfnd5JJOw", "UCuAXFkgsw1L7xaCfnd5JJO", "UCuAXFkgsw1L7xaCfnd5JJOw1", "UCuAXFkgsw1L7xaCfnd5JJ/w", "@handle"] {
+            assert!(!valid_channel_id(bad), "{bad}");
+        }
+        assert_eq!(channel_url("UCx"), "https://www.youtube.com/channel/UCx");
+    }
+
+    #[test]
+    fn phrases_normalize_for_matching_and_display() {
+        assert_eq!(normalize_phrase("  Lo-Fi   BEATS \t"), "lo-fi beats");
+        assert_eq!(normalize_phrase("ÉTÉ Öl"), "été öl");
+        assert_eq!(normalize_phrase("   "), "");
+        assert_eq!(display_phrase("  Lo-Fi   BEATS "), "Lo-Fi BEATS");
     }
 
     #[test]

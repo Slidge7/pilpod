@@ -1,10 +1,25 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import "../history/History.css";
 import "./BlockedPanel.css";
 import { ConfirmButton } from "../history/components/ConfirmButton";
 import { IconBlock, IconSearch } from "../../shared/ui/icons";
+import { useKeywordForm, MAX_KEYWORD_CHARS } from "./hooks/useKeywordForm";
+import { useNow } from "./hooks/useNow";
 import { useYoutubeBlock } from "./hooks/useYoutubeBlock";
-import type { BlockEvent, BlockedVideo, ClearScope } from "./types";
+import { DURATIONS } from "./lib/durations";
+import {
+  EVENT_KIND_LABEL,
+  eventDetail,
+  eventSearchText,
+  expiryLabel,
+  expiryTitle,
+  matchesTerms,
+  ruleDetail,
+  ruleSearchText,
+  searchTerms,
+  when,
+} from "./lib/format";
+import type { BlockDuration, BlockRule, ClearScope, RuleKind } from "./types";
 
 type View = "blocked" | "mine" | "skipped";
 
@@ -19,61 +34,43 @@ const CLEAR_SCOPE: Record<Exclude<View, "blocked">, ClearScope> = {
   skipped: "skipped",
 };
 
-const KIND_LABEL: Record<BlockEvent["kind"], string> = {
-  blocked: "Blocked",
-  unblocked: "Unblocked",
-  skipped: "Skipped",
-};
-
-function when(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function matches(text: string, terms: readonly string[]): boolean {
-  const hay = text.toLowerCase();
-  return terms.every((t) => hay.includes(t));
-}
-
-function detail(e: BlockEvent): string {
-  if (e.kind !== "skipped") return e.url;
-  const how = e.action === "close" ? "closed the tab" : "moved to the next video";
-  return [e.browserName, how].filter(Boolean).join(" · ");
-}
+/** Order of the groups on the Blocked tab. */
+const GROUPS: ReadonlyArray<{ kind: RuleKind; label: string }> = [
+  { kind: "keyword", label: "Title keywords" },
+  { kind: "channel", label: "Channels" },
+  { kind: "video", label: "Videos" },
+];
 
 /**
- * Blocked videos, in the main window: what the user blocked, what they
- * unblocked, and what PilPod skipped. Same data as the Sky "Blocked" section;
- * the rules themselves run in Rust (`src-tauri/src/youtube_block`).
+ * Blocked, in the main window: title keywords, channels and videos the user
+ * blocked (each with how long it lasts), what they did, and what PilPod
+ * skipped. Same data as the Sky "Blocked" section; the rules themselves run in
+ * Rust (`src-tauri/src/youtube_block`).
  */
 export function BlockedPanel() {
   const api = useYoutubeBlock();
   const [view, setView] = useState<View>("blocked");
   const [search, setSearch] = useState("");
-  const { blocked, history } = api.state;
+  const now = useNow(30_000, view === "blocked");
+  const { byKind, activity, skipped } = api;
 
-  const terms = useMemo(() => search.toLowerCase().split(/\s+/).filter(Boolean), [search]);
-  const mine = useMemo(() => history.filter((e) => e.kind !== "skipped"), [history]);
-  const skipped = useMemo(() => history.filter((e) => e.kind === "skipped"), [history]);
+  const terms = useMemo(() => searchTerms(search), [search]);
+  const filtering = terms.length > 0;
 
   const counts: Record<View, number> = {
-    blocked: blocked.length,
-    mine: mine.length,
+    blocked: api.state.rules.length,
+    mine: activity.length,
     skipped: skipped.length,
   };
 
-  const shownBlocked = blocked.filter((b) => matches(`${b.title} ${b.url}`, terms));
-  const events = (view === "mine" ? mine : skipped).filter((e) =>
-    matches(`${e.title} ${e.url} ${e.browserName ?? ""}`, terms),
-  );
-  const filtering = search.trim().length > 0;
+  const events = (view === "mine" ? activity : skipped).filter((e) => matchesTerms(eventSearchText(e), terms));
+  const groups = GROUPS.map((g) => ({
+    ...g,
+    rules: byKind[g.kind].filter((r) => matchesTerms(ruleSearchText(r), terms)),
+  })).filter((g) => g.rules.length > 0);
 
   return (
-    <section className="pilpod-history-panel pilpod-blk-panel" aria-label="Blocked videos">
+    <section className="pilpod-history-panel pilpod-blk-panel" aria-label="Blocked on YouTube">
       <div className="pilpod-history-toolbar">
         <div className="pilpod-history-tabs" role="tablist" aria-label="Blocked lists">
           {TABS.map((t) => (
@@ -102,34 +99,48 @@ export function BlockedPanel() {
         ) : null}
       </div>
 
+      {view === "blocked" ? <KeywordForm add={api.addKeyword} /> : null}
+
       <label className="pilpod-history-search">
         <IconSearch className="pilpod-history-search__icon" />
         <input
           type="search"
           className="pilpod-history-search__input"
-          placeholder="Filter titles…"
+          placeholder="Filter…"
           value={search}
-          aria-label="Filter blocked videos"
+          aria-label="Filter blocked items"
           onChange={(e) => setSearch(e.target.value)}
         />
       </label>
 
       <p className="pilpod-blk-hint">
-        A blocked video is skipped as soon as it plays in a tab you are not looking at.
+        Matching videos are skipped as soon as they play in a tab you are not looking at.
       </p>
 
       {view === "blocked" ? (
-        shownBlocked.length === 0 ? (
+        groups.length === 0 ? (
           <Empty
             title={filtering ? "No match" : "Nothing blocked yet"}
-            hint={filtering ? undefined : "Use the block button on a playing YouTube video."}
+            hint={
+              filtering
+                ? undefined
+                : "Add a title keyword above, or use the block button on a playing YouTube video to block it or its channel."
+            }
           />
         ) : (
-          <ul className="pilpod-blk-list">
-            {shownBlocked.map((b) => (
-              <BlockedRow key={b.videoId} video={b} onUnblock={() => void api.unblock(b.videoId)} />
-            ))}
-          </ul>
+          groups.map((g) => (
+            <div key={g.kind} className="pilpod-blk-group">
+              <h3 className="pilpod-blk-group__head">
+                {g.label}
+                <span className="pilpod-blk-count">{g.rules.length}</span>
+              </h3>
+              <ul className="pilpod-blk-list">
+                {g.rules.map((r) => (
+                  <RuleRow key={r.id} rule={r} now={now} onUnblock={() => void api.unblock(r.id)} />
+                ))}
+              </ul>
+            </div>
+          ))
         )
       ) : events.length === 0 ? (
         <Empty
@@ -138,7 +149,7 @@ export function BlockedPanel() {
             filtering
               ? undefined
               : view === "mine"
-                ? "Videos you block or unblock are listed here."
+                ? "What you block or unblock, and timed blocks that end, are listed here."
                 : "Each time PilPod skips a blocked video it is recorded here."
           }
         />
@@ -146,10 +157,10 @@ export function BlockedPanel() {
         <ul className="pilpod-blk-list">
           {events.map((e) => (
             <li key={e.id} className="pilpod-blk-row">
-              <span className={`pilpod-blk-kind pilpod-blk-kind--${e.kind}`}>{KIND_LABEL[e.kind]}</span>
+              <span className={`pilpod-blk-kind pilpod-blk-kind--${e.kind}`}>{EVENT_KIND_LABEL[e.kind]}</span>
               <span className="pilpod-blk-main">
                 <span className="pilpod-blk-title" title={e.title}>{e.title}</span>
-                <span className="pilpod-blk-sub" title={e.url}>{detail(e)} · {when(e.atMs)}</span>
+                <span className="pilpod-blk-sub" title={e.url}>{eventDetail(e)} · {when(e.atMs)}</span>
               </span>
             </li>
           ))}
@@ -159,18 +170,76 @@ export function BlockedPanel() {
   );
 }
 
-function BlockedRow({ video, onUnblock }: { video: BlockedVideo; onUnblock: () => void }) {
+function KeywordForm({ add }: { add: (phrase: string, duration: BlockDuration) => Promise<boolean> }) {
+  const form = useKeywordForm(add);
+  const inputId = useId();
+  return (
+    <form
+      className="pilpod-blk-kw"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void form.submit();
+      }}
+    >
+      <label className="pilpod-blk-kw__label" htmlFor={inputId}>
+        Skip videos whose title contains
+      </label>
+      <div className="pilpod-blk-kw__row">
+        <input
+          id={inputId}
+          className="pilpod-blk-kw__input"
+          value={form.phrase}
+          placeholder="A word or phrase"
+          maxLength={MAX_KEYWORD_CHARS}
+          autoComplete="off"
+          onChange={(e) => form.setPhrase(e.target.value)}
+        />
+        <select
+          className="pilpod-history-select pilpod-blk-kw__select"
+          value={form.duration}
+          aria-label="Block for"
+          onChange={(e) => form.setDuration(e.target.value as BlockDuration)}
+        >
+          {DURATIONS.map((d) => (
+            <option key={d.value} value={d.value}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+        <button type="submit" className="pilpod-blk-kw__add" disabled={!form.canSubmit}>
+          Add
+        </button>
+      </div>
+      {form.error ? <span className="pilpod-blk-kw__error">{form.error}</span> : null}
+    </form>
+  );
+}
+
+function RuleRow({ rule, now, onUnblock }: { rule: BlockRule; now: number; onUnblock: () => void }) {
+  const timed = rule.expiresAtMs != null;
   return (
     <li className="pilpod-blk-row">
       <IconBlock className="pilpod-blk-icon" />
       <span className="pilpod-blk-main">
-        <span className="pilpod-blk-title" title={video.title}>{video.title}</span>
-        <span className="pilpod-blk-sub" title={video.url}>Blocked {when(video.blockedAtMs)}</span>
+        <span className="pilpod-blk-title" title={rule.label}>
+          {rule.kind === "keyword" ? `“${rule.label}”` : rule.label}
+        </span>
+        <span className="pilpod-blk-sub" title={rule.url ?? undefined}>
+          {/* Expiry first: the detail (a URL for videos) is what truncates. */}
+          <span
+            className={`pilpod-blk-expiry${timed ? " pilpod-blk-expiry--timed" : ""}`}
+            title={expiryTitle(rule)}
+          >
+            {expiryLabel(rule, now)}
+          </span>
+          {" · "}
+          {ruleDetail(rule)}
+        </span>
       </span>
       <ConfirmButton
         className="pilpod-history-textbtn"
         confirmLabel="Unblock?"
-        title="Stop skipping this video"
+        title="Stop skipping these videos"
         onConfirm={onUnblock}
       >
         Unblock

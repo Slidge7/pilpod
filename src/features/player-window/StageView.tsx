@@ -16,7 +16,7 @@ import "./StageView.css";
  * driven through YouTube's IFrame Player API, which gives exact play/pause,
  * seek, volume and an `ENDED` event. A transparent shield sits over the iframe
  * so the stage stays a display surface: PilPod's transport drives playback,
- * clicks never reach YouTube.
+ * clicks never reach YouTube — a click on the shield only toggles play/pause.
  *
  * Sites that are not YouTube never render here — the stage webview navigates to
  * their page instead, where the injected agent strips it down in place.
@@ -221,11 +221,24 @@ export function StageView() {
     };
   }, []);
 
+  /** Click on the video = play/pause. Same logic as the `playPause` command. */
+  const togglePlayPause = () => {
+    const p = playerRef.current;
+    if (!p?.getPlayerState) return;
+    try {
+      if (p.getPlayerState() === 1) p.pauseVideo();
+      else p.playVideo();
+    } catch {
+      /* the player is mid-swap; ignore the click */
+    }
+  };
+
   return (
     <div className="pilpod-stage">
       <div className="pilpod-stage__frame" ref={hostRef} />
-      {/* Swallows every click: the stage is a display, not a page. */}
-      <div className="pilpod-stage__shield" />
+      {/* Swallows every click so nothing reaches YouTube — a click on the video
+          only toggles play/pause, exactly like PilPod's own play button. */}
+      <div className="pilpod-stage__shield" onClick={togglePlayPause} />
       {failed ? <div className="pilpod-stage__error">{failed}</div> : null}
       {stage.kind === "idle" && !failed ? (
         <div className="pilpod-stage__idle">

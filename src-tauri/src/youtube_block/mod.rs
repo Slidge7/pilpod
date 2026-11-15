@@ -1,20 +1,30 @@
-//! YouTube blocker — block a YouTube video by its link, and skip it every time
-//! it plays in a tab the user is not looking at.
+//! YouTube blocker — block a video, a whole channel, or every video whose title
+//! contains a keyword, for a chosen time (1 hour … 1 week, or forever), and
+//! skip matching videos whenever they play in a tab the user is not looking at.
 //!
 //! Flow
-//!   * The user blocks a video from a tab card (`youtube_block_add`). PilPod
-//!     stores its id, title and link, and records a `blocked` history entry.
+//!   * The user blocks a video or its channel from a tab card
+//!     (`youtube_block_add_video` / `_add_channel`), or adds a title keyword on
+//!     the Blocked page (`_add_keyword`), choosing a [`BlockDuration`]. PilPod
+//!     stores a [`BlockRule`] and records a `blocked` history entry.
 //!   * Every tab snapshot the bridge receives is checked by [`enforce`]. A tab
-//!     showing a blocked video is skipped immediately — the player's "next",
-//!     or closing the tab when "next" is unavailable or did not work — and a
-//!     `skipped` history entry is recorded.
+//!     whose video matches an active rule is skipped immediately — the player's
+//!     "next", or closing the tab when "next" is unavailable or did not work —
+//!     and a `skipped` history entry is recorded with the rule that matched.
 //!   * **A tab that is in focus is never skipped** (see [`logic::in_focus`]:
 //!     the selected tab of the browser window that has OS focus). When the user
 //!     switches away, the next snapshot reports it unfocused and it is skipped.
+//!   * Timed rules stop matching the moment they end; a background sweep drops
+//!     them, logs `expired`, and refreshes the UI.
+//!   * Channel and keyword rules use metadata the companion tags with the video
+//!     it describes, and only when that video is the one in the tab's URL — see
+//!     [`subject_of`].
 //!
-//! Layout: `logic` (pure rules, unit-tested) → this file (store, service,
-//! commands, bridge hook). Persistence is one small JSON file written
-//! atomically, `app_data_dir()/youtube_block.json`.
+//! Layout: `logic` (URL/title rules) → `rules` (rule model, durations,
+//! matching) → `store` (persisted data and its transitions) — all pure and
+//! unit-tested — → this file (locking, persistence, commands, bridge hook).
+//! Persistence is one small JSON file written atomically,
+//! `app_data_dir()/youtube_block.json`.
 //!
 //! Integration points: `lib.rs` (mod decl), `app/handlers.rs` (commands),
 //! `app/mod.rs` (init) and one call to [`enforce`] in `browser_bridge/ws.rs`.
@@ -22,100 +32,36 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod logic;
+pub mod rules;
+pub mod store;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
-use std::time::Instant;
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use crate::browser_dto::BrowserTab;
 use logic::SkipAction;
+use rules::{BlockDuration, BlockRule, Subject};
+use store::{ClearScope, Snapshot, StoreData};
 
 /// Full snapshot ([`Snapshot`]) after any change.
 pub const EVT_CHANGED: &str = "youtube-block://changed";
 
 pub const ERR_NOT_A_VIDEO: &str = "not_a_youtube_video";
+pub const ERR_INVALID_CHANNEL: &str = "invalid_channel";
+pub const ERR_INVALID_KEYWORD: &str = "invalid_keyword";
 pub const ERR_UNAVAILABLE: &str = "youtube_block_unavailable";
 
 const FILE_NAME: &str = "youtube_block.json";
-const STORE_VERSION: u32 = 1;
-/// Oldest history entries are dropped past this many.
-const MAX_EVENTS: usize = 2000;
 /// Per-profile guard entries kept before the table is reset.
 const MAX_GUARDS: usize = 512;
-
-// ── DTOs (camelCase, mirrored in src/features/youtube-block/types.ts) ───────
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockedVideo {
-    pub video_id: String,
-    pub title: String,
-    pub url: String,
-    pub blocked_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum EventKind {
-    /// The user blocked a video.
-    Blocked,
-    /// The user unblocked a video.
-    Unblocked,
-    /// A blocked video was skipped automatically.
-    Skipped,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum SkipKind {
-    Next,
-    Close,
-}
-
-impl From<SkipAction> for SkipKind {
-    fn from(a: SkipAction) -> Self {
-        match a {
-            SkipAction::Next => SkipKind::Next,
-            SkipAction::Close => SkipKind::Close,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct BlockEvent {
-    pub id: u64,
-    pub kind: EventKind,
-    pub video_id: String,
-    pub title: String,
-    pub url: String,
-    pub at_ms: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub browser_name: Option<String>,
-    /// Only for `skipped`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub action: Option<SkipKind>,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StoreData {
-    #[serde(default)]
-    pub version: u32,
-    /// Newest block first.
-    #[serde(default)]
-    pub blocked: Vec<BlockedVideo>,
-    /// Oldest first on disk; [`YoutubeBlockState::snapshot`] sends newest first.
-    #[serde(default)]
-    pub history: Vec<BlockEvent>,
-    #[serde(default)]
-    pub next_event_id: u64,
-}
-
-pub type Snapshot = StoreData;
+/// How often timed rules that ran out are swept from the list. Matching never
+/// waits for this — an expired rule stops matching at once — it only keeps
+/// the stored list and the UI tidy.
+const EXPIRY_SWEEP_EVERY: Duration = Duration::from_secs(30);
 
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now()
@@ -124,11 +70,12 @@ pub fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-// ── Store file ──────────────────────────────────────────────────────────────
-
-fn tmp_path(path: &Path) -> PathBuf {
-    crate::atomic_file::tmp_path(path)
+/// Lock, recovering the data if a previous holder panicked.
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|p| p.into_inner())
 }
+
+// ── Store file ──────────────────────────────────────────────────────────────
 
 fn backup_unusable(path: &Path) {
     let mut name = path
@@ -149,7 +96,7 @@ fn load_from(path: &Path) -> StoreData {
         return StoreData::default();
     };
     match serde_json::from_str::<StoreData>(&raw) {
-        Ok(data) if data.version <= STORE_VERSION => data,
+        Ok(data) if data.version <= store::STORE_VERSION => data,
         _ => {
             backup_unusable(path);
             StoreData::default()
@@ -162,7 +109,7 @@ fn save_to(path: &Path, data: &StoreData) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| format!("create_dir_all: {e}"))?;
     }
     let json = serde_json::to_string_pretty(data).map_err(|e| format!("serialize: {e}"))?;
-    crate::atomic_file::write_durable(path, &tmp_path(path), &json)
+    crate::atomic_file::write_durable(path, &crate::atomic_file::tmp_path(path), &json)
 }
 
 // ── Service ─────────────────────────────────────────────────────────────────
@@ -184,13 +131,19 @@ pub struct YoutubeBlockState {
 
 impl YoutubeBlockState {
     fn new(path: Option<PathBuf>) -> Self {
+        let existed = path.as_deref().is_some_and(Path::exists);
         let mut data = path.as_deref().map(load_from).unwrap_or_default();
-        data.version = STORE_VERSION;
-        Self {
+        // Save an upgraded file right away, so it is never migrated twice.
+        let upgraded = data.migrate() && existed;
+        let state = Self {
             data: Mutex::new(data),
             path,
             guards: Mutex::new(HashMap::new()),
+        };
+        if upgraded {
+            state.persist(&lock(&state.data));
         }
+        state
     }
 
     fn persist(&self, data: &StoreData) {
@@ -201,158 +154,67 @@ impl YoutubeBlockState {
         }
     }
 
+    /// Run `f` on the data; save when it reports a change. Returns `f`'s result.
+    fn update<R>(&self, f: impl FnOnce(&mut StoreData) -> (R, bool)) -> R {
+        let mut data = lock(&self.data);
+        let (result, changed) = f(&mut data);
+        if changed {
+            self.persist(&data);
+        }
+        result
+    }
+
     pub fn snapshot(&self) -> Snapshot {
-        let mut snap = self.data.lock().map(|d| d.clone()).unwrap_or_default();
-        snap.history.reverse();
-        snap
+        lock(&self.data).snapshot(now_ms())
     }
 
-    fn find(&self, video_id: &str) -> Option<BlockedVideo> {
-        self.data
-            .lock()
-            .ok()?
-            .blocked
-            .iter()
-            .find(|b| b.video_id == video_id)
-            .cloned()
+    /// Store `rule` (or update the duration of an existing one). Returns the
+    /// stored rule and whether anything changed.
+    fn block(&self, rule: BlockRule, browser_name: Option<String>) -> (BlockRule, bool) {
+        self.update(|d| {
+            let (rule, changed) = d.block(rule, browser_name);
+            ((rule.clone(), changed), changed)
+        })
     }
 
-    fn push_event(data: &mut StoreData, mut event: BlockEvent) {
-        event.id = data.next_event_id;
-        data.next_event_id += 1;
-        data.history.push(event);
-        let excess = data.history.len().saturating_sub(MAX_EVENTS);
-        if excess > 0 {
-            data.history.drain(..excess);
-        }
+    /// `false` when there was no such rule.
+    fn unblock(&self, rule_id: &str) -> bool {
+        self.update(|d| {
+            let removed = d.unblock(rule_id, now_ms());
+            (removed, removed)
+        })
     }
 
-    /// Block a video. Returns the entry and whether it was newly added.
-    fn add(
-        &self,
-        video_id: &str,
-        title: &str,
-        browser_name: Option<String>,
-    ) -> (BlockedVideo, bool) {
-        let mut data = match self.data.lock() {
-            Ok(d) => d,
-            Err(p) => p.into_inner(),
-        };
-        if let Some(existing) = data.blocked.iter().find(|b| b.video_id == video_id) {
-            return (existing.clone(), false);
-        }
-        let title = logic::clean_title(title);
-        let video = BlockedVideo {
-            video_id: video_id.to_string(),
-            title: if title.is_empty() { video_id.to_string() } else { title },
-            url: logic::watch_url(video_id),
-            blocked_at_ms: now_ms(),
-        };
-        data.blocked.insert(0, video.clone());
-        Self::push_event(
-            &mut data,
-            BlockEvent {
-                id: 0,
-                kind: EventKind::Blocked,
-                video_id: video.video_id.clone(),
-                title: video.title.clone(),
-                url: video.url.clone(),
-                at_ms: video.blocked_at_ms,
-                browser_name,
-                action: None,
-            },
-        );
-        self.persist(&data);
-        (video, true)
+    /// Drop rules whose time is up. `true` when any was dropped.
+    fn prune_expired(&self) -> bool {
+        self.update(|d| {
+            let changed = d.prune_expired(now_ms());
+            (changed, changed)
+        })
     }
 
-    /// Unblock. `false` when the video was not blocked.
-    fn remove(&self, video_id: &str) -> bool {
-        let mut data = match self.data.lock() {
-            Ok(d) => d,
-            Err(p) => p.into_inner(),
-        };
-        let Some(pos) = data.blocked.iter().position(|b| b.video_id == video_id) else {
-            return false;
-        };
-        let video = data.blocked.remove(pos);
-        Self::push_event(
-            &mut data,
-            BlockEvent {
-                id: 0,
-                kind: EventKind::Unblocked,
-                video_id: video.video_id,
-                title: video.title,
-                url: video.url,
-                at_ms: now_ms(),
-                browser_name: None,
-                action: None,
-            },
-        );
-        self.persist(&data);
-        true
+    fn find_match(&self, subject: &Subject<'_>) -> Option<BlockRule> {
+        lock(&self.data).find_match(subject, now_ms()).cloned()
     }
 
-    fn record_skip(
-        &self,
-        video: &BlockedVideo,
-        title: &str,
-        browser_name: &str,
-        action: SkipAction,
-    ) {
-        let mut data = match self.data.lock() {
-            Ok(d) => d,
-            Err(p) => p.into_inner(),
-        };
-        let title = logic::clean_title(title);
-        Self::push_event(
-            &mut data,
-            BlockEvent {
-                id: 0,
-                kind: EventKind::Skipped,
-                video_id: video.video_id.clone(),
-                title: if title.is_empty() { video.title.clone() } else { title },
-                url: video.url.clone(),
-                at_ms: now_ms(),
-                browser_name: Some(browser_name.to_string()),
-                action: Some(action.into()),
-            },
-        );
-        self.persist(&data);
-    }
-
-    /// `"mine"` = what the user did (blocked/unblocked), `"skipped"` = what was
-    /// skipped automatically, anything else = both. The blocked list itself is
-    /// never touched.
-    fn clear_history(&self, scope: &str) {
-        let mut data = match self.data.lock() {
-            Ok(d) => d,
-            Err(p) => p.into_inner(),
-        };
-        data.history.retain(|e| {
-            let is_skip = e.kind == EventKind::Skipped;
-            match scope {
-                "mine" => is_skip,
-                "skipped" => !is_skip,
-                _ => false,
-            }
+    fn record_skip(&self, rule: &BlockRule, video_id: &str, title: &str, browser_name: &str, action: SkipAction) {
+        self.update(|d| {
+            d.record_skip(rule, video_id, title, browser_name, action, now_ms());
+            ((), true)
         });
-        self.persist(&data);
+    }
+
+    fn clear_history(&self, scope: ClearScope) {
+        self.update(|d| {
+            d.clear_history(scope);
+            ((), true)
+        });
     }
 
     /// Decide whether a tab showing a blocked video should be acted on now, and
     /// how. `None` while a previous command is still settling.
-    fn plan_skip(
-        &self,
-        browser_id: &str,
-        tab_id: i64,
-        video_id: &str,
-        can_next: bool,
-    ) -> Option<SkipAction> {
-        let mut guards = match self.guards.lock() {
-            Ok(g) => g,
-            Err(p) => p.into_inner(),
-        };
+    fn plan_skip(&self, browser_id: &str, tab_id: i64, video_id: &str, can_next: bool) -> Option<SkipAction> {
+        let mut guards = lock(&self.guards);
         if guards.len() > MAX_GUARDS {
             guards.clear();
         }
@@ -384,14 +246,12 @@ impl YoutubeBlockState {
 
     /// The tab is no longer on a blocked video — forget its retry state.
     fn clear_guard(&self, browser_id: &str, tab_id: i64) {
-        if let Ok(mut guards) = self.guards.lock() {
-            guards.remove(&(browser_id.to_string(), tab_id));
-        }
+        lock(&self.guards).remove(&(browser_id.to_string(), tab_id));
     }
 }
 
-/// Register state. Never fails the app — a store problem degrades to an
-/// in-memory blocker.
+/// Register state and start the expiry sweep. Never fails the app — a store
+/// problem degrades to an in-memory blocker.
 pub fn init(app: &mut tauri::App) {
     let path = app
         .handle()
@@ -403,6 +263,25 @@ pub fn init(app: &mut tauri::App) {
         log::warn!("[youtube-block] no app data dir — block list will not persist");
     }
     app.manage(YoutubeBlockState::new(path));
+    spawn_expiry_sweep(app.handle().clone());
+}
+
+/// Every [`EXPIRY_SWEEP_EVERY`], drop timed rules that ran out and refresh the
+/// UI. Lives for the whole process; it only takes the lock briefly.
+fn spawn_expiry_sweep(app: AppHandle) {
+    let spawned = std::thread::Builder::new()
+        .name("youtube-block-expiry".into())
+        .spawn(move || loop {
+            std::thread::sleep(EXPIRY_SWEEP_EVERY);
+            if let Some(state) = app.try_state::<YoutubeBlockState>() {
+                if state.prune_expired() {
+                    notify(&app, &state);
+                }
+            }
+        });
+    if let Err(e) = spawned {
+        log::warn!("[youtube-block] expiry sweep not started: {e}");
+    }
 }
 
 fn notify(app: &AppHandle, state: &YoutubeBlockState) {
@@ -411,16 +290,32 @@ fn notify(app: &AppHandle, state: &YoutubeBlockState) {
     }
 }
 
-// ── Enforcement (needs the browser bridge — Windows only) ───────────────────
+// ── Enforcement ─────────────────────────────────────────────────────────────
+
+/// What a tab tells us about its video. The URL alone gives the video id.
+/// Title and channel come from the companion's media metadata, which is tagged
+/// with the video it describes: during YouTube's in-page navigation the URL
+/// changes first, so metadata still describing the previous video is ignored
+/// rather than matched against the new one. (An older companion that sends no
+/// `videoId` therefore gets video rules only.)
+fn subject_of<'a>(tab: &'a BrowserTab, video_id: &'a str) -> Subject<'a> {
+    let meta = tab.media.as_ref().filter(|m| m.video_id == video_id);
+    Subject::new(
+        video_id,
+        meta.map(|m| m.channel_id.as_str()),
+        meta.map(|m| m.title.as_str()),
+    )
+}
 
 /// Check one browser's tabs and skip every blocked video that is not in focus.
-/// Called by the bridge on each `full`/`delta`.
+/// Called by the bridge on each `full`/`delta`. (Needs the browser bridge —
+/// Windows only.)
 #[cfg(windows)]
 pub fn enforce(
     app: &AppHandle,
     browser_id: &str,
     browser_name: &str,
-    tabs: &[crate::browser_dto::BrowserTab],
+    tabs: &[BrowserTab],
     ws: &crate::browser_bridge::WsConnectionMap,
     queue: &crate::browser_tabs::BrowserCommandsQueue,
 ) {
@@ -429,8 +324,11 @@ pub fn enforce(
     };
     let mut changed = false;
     for tab in tabs {
-        let blocked = logic::video_id(&tab.url).and_then(|id| state.find(&id).map(|v| (id, v)));
-        let Some((video_id, video)) = blocked else {
+        let matched = logic::video_id(&tab.url).and_then(|video_id| {
+            let rule = state.find_match(&subject_of(tab, &video_id))?;
+            Some((video_id, rule))
+        });
+        let Some((video_id, rule)) = matched else {
             state.clear_guard(browser_id, tab.tab_id);
             continue;
         };
@@ -457,10 +355,11 @@ pub fn enforce(
         let title = tab
             .media
             .as_ref()
+            .filter(|m| m.video_id.is_empty() || m.video_id == video_id)
             .map(|m| m.title.as_str())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or(&tab.title);
-        state.record_skip(&video, title, browser_name, action);
+        state.record_skip(&rule, &video_id, title, browser_name, action);
         changed = true;
     }
     if changed {
@@ -479,7 +378,7 @@ fn enforce_everywhere(app: &AppHandle) {
     ) else {
         return;
     };
-    let browsers: Vec<(String, String, Vec<crate::browser_dto::BrowserTab>)> = slots
+    let browsers: Vec<(String, String, Vec<BrowserTab>)> = slots
         .lock()
         .map(|m| {
             m.values()
@@ -492,6 +391,17 @@ fn enforce_everywhere(app: &AppHandle) {
     }
 }
 
+/// Store a new rule, tell the UI, and apply it to open tabs right away.
+fn add_rule(app: &AppHandle, state: &YoutubeBlockState, rule: BlockRule, browser_name: Option<String>) -> BlockRule {
+    let (rule, changed) = state.block(rule, browser_name);
+    if changed {
+        notify(app, state);
+        #[cfg(windows)]
+        enforce_everywhere(app);
+    }
+    rule
+}
+
 // ── Commands ────────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -500,31 +410,64 @@ pub fn youtube_block_get_state(state: State<'_, YoutubeBlockState>) -> Snapshot 
 }
 
 /// Block the video at `url`. `title` is the tab's or player's title.
+/// `duration` defaults to forever.
 #[tauri::command]
-pub fn youtube_block_add(
+pub fn youtube_block_add_video(
     app: AppHandle,
     state: State<'_, YoutubeBlockState>,
     url: String,
     title: Option<String>,
     browser_name: Option<String>,
-) -> Result<BlockedVideo, String> {
+    duration: Option<BlockDuration>,
+) -> Result<BlockRule, String> {
     let video_id = logic::video_id(&url).ok_or_else(|| ERR_NOT_A_VIDEO.to_string())?;
-    let (video, added) = state.add(&video_id, title.as_deref().unwrap_or(""), browser_name);
-    if added {
-        notify(&app, &state);
-        #[cfg(windows)]
-        enforce_everywhere(&app);
-    }
-    Ok(video)
+    let rule = BlockRule::video(
+        &video_id,
+        title.as_deref().unwrap_or(""),
+        now_ms(),
+        duration.unwrap_or_default(),
+    );
+    Ok(add_rule(&app, &state, rule, browser_name))
 }
 
+/// Block every video of the channel `channel_id` (`UC…`). `name` is shown in
+/// the list.
 #[tauri::command]
-pub fn youtube_block_remove(
+pub fn youtube_block_add_channel(
     app: AppHandle,
     state: State<'_, YoutubeBlockState>,
-    video_id: String,
-) -> bool {
-    let removed = state.remove(&video_id);
+    channel_id: String,
+    name: Option<String>,
+    browser_name: Option<String>,
+    duration: Option<BlockDuration>,
+) -> Result<BlockRule, String> {
+    let rule = BlockRule::channel(
+        &channel_id,
+        name.as_deref().unwrap_or(""),
+        now_ms(),
+        duration.unwrap_or_default(),
+    )
+    .ok_or_else(|| ERR_INVALID_CHANNEL.to_string())?;
+    Ok(add_rule(&app, &state, rule, browser_name))
+}
+
+/// Block every video whose title contains `phrase` (case-insensitive).
+#[tauri::command]
+pub fn youtube_block_add_keyword(
+    app: AppHandle,
+    state: State<'_, YoutubeBlockState>,
+    phrase: String,
+    duration: Option<BlockDuration>,
+) -> Result<BlockRule, String> {
+    let rule = BlockRule::keyword(&phrase, now_ms(), duration.unwrap_or_default())
+        .ok_or_else(|| ERR_INVALID_KEYWORD.to_string())?;
+    Ok(add_rule(&app, &state, rule, None))
+}
+
+/// Remove a rule by its id (`"video:…"`, `"channel:…"`, `"keyword:…"`).
+#[tauri::command]
+pub fn youtube_block_remove(app: AppHandle, state: State<'_, YoutubeBlockState>, rule_id: String) -> bool {
+    let removed = state.unblock(&rule_id);
     if removed {
         notify(&app, &state);
     }
@@ -533,81 +476,62 @@ pub fn youtube_block_remove(
 
 /// Clear history entries: `scope` is `"mine"`, `"skipped"` or `"all"`.
 #[tauri::command]
-pub fn youtube_block_clear_history(
-    app: AppHandle,
-    state: State<'_, YoutubeBlockState>,
-    scope: String,
-) {
-    state.clear_history(&scope);
+pub fn youtube_block_clear_history(app: AppHandle, state: State<'_, YoutubeBlockState>, scope: String) {
+    state.clear_history(ClearScope::parse(&scope));
     notify(&app, &state);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::browser_dto::TabMedia;
+
+    const ID: &str = "dQw4w9WgXcQ";
+    const CH: &str = "UCuAXFkgsw1L7xaCfnd5JJOw";
 
     fn state() -> YoutubeBlockState {
         YoutubeBlockState::new(None)
     }
 
-    const ID: &str = "dQw4w9WgXcQ";
-
-    #[test]
-    fn add_is_idempotent_and_logs_once() {
-        let s = state();
-        let (v, added) = s.add(ID, "Song - YouTube", Some("Chrome".into()));
-        assert!(added);
-        assert_eq!(v.title, "Song");
-        assert_eq!(v.url, logic::watch_url(ID));
-        let (_, again) = s.add(ID, "Other", None);
-        assert!(!again);
-        let snap = s.snapshot();
-        assert_eq!(snap.blocked.len(), 1);
-        assert_eq!(snap.history.len(), 1);
-        assert_eq!(snap.history[0].kind, EventKind::Blocked);
-    }
-
-    #[test]
-    fn empty_title_falls_back_to_id() {
-        let s = state();
-        assert_eq!(s.add(ID, "  ", None).0.title, ID);
-    }
-
-    #[test]
-    fn remove_logs_unblock_and_history_is_newest_first() {
-        let s = state();
-        s.add(ID, "Song", None);
-        assert!(s.remove(ID));
-        assert!(!s.remove(ID));
-        let snap = s.snapshot();
-        assert!(snap.blocked.is_empty());
-        assert_eq!(snap.history[0].kind, EventKind::Unblocked);
-        assert_eq!(snap.history[1].kind, EventKind::Blocked);
-        assert!(snap.history[0].id > snap.history[1].id);
-    }
-
-    #[test]
-    fn clear_scopes_leave_the_block_list_alone() {
-        let s = state();
-        let (v, _) = s.add(ID, "Song", None);
-        s.record_skip(&v, "Song", "Chrome", SkipAction::Next);
-        s.clear_history("skipped");
-        let snap = s.snapshot();
-        assert_eq!(snap.blocked.len(), 1);
-        assert!(snap.history.iter().all(|e| e.kind != EventKind::Skipped));
-        s.clear_history("mine");
-        assert!(s.snapshot().history.is_empty());
-        assert_eq!(s.snapshot().blocked.len(), 1);
-    }
-
-    #[test]
-    fn history_is_capped() {
-        let s = state();
-        let (v, _) = s.add(ID, "Song", None);
-        for _ in 0..(MAX_EVENTS + 50) {
-            s.record_skip(&v, "Song", "Chrome", SkipAction::Next);
+    fn tab(media_video_id: &str, title: &str, channel_id: &str) -> BrowserTab {
+        BrowserTab {
+            url: logic::watch_url(ID),
+            title: format!("{title} - YouTube"),
+            media: Some(TabMedia {
+                title: title.into(),
+                video_id: media_video_id.into(),
+                channel_id: channel_id.into(),
+                ..TabMedia::default()
+            }),
+            ..BrowserTab::default()
         }
-        assert_eq!(s.snapshot().history.len(), MAX_EVENTS);
+    }
+
+    #[test]
+    fn metadata_counts_only_for_the_video_in_the_url() {
+        let t = tab(ID, "Lofi Song", CH);
+        let s = subject_of(&t, ID);
+        assert_eq!(s.channel_id, Some(CH));
+        assert_eq!(s.title.as_deref(), Some("lofi song"));
+
+        // Still describing the previous video (mid-navigation): ignored.
+        let stale = tab("AAAAAAAAAAA", "Lofi Song", CH);
+        let s = subject_of(&stale, ID);
+        assert_eq!((s.channel_id, s.title), (None, None));
+
+        // An older companion that does not tag its metadata: video rules only.
+        let untagged = tab("", "Lofi Song", CH);
+        assert_eq!(subject_of(&untagged, ID).channel_id, None);
+    }
+
+    #[test]
+    fn rules_apply_to_open_tabs() {
+        let s = state();
+        let (rule, _) = s.block(BlockRule::keyword("lofi", now_ms(), BlockDuration::OneHour).unwrap(), None);
+        let t = tab(ID, "Lofi Song", CH);
+        assert_eq!(s.find_match(&subject_of(&t, ID)).map(|r| r.id), Some(rule.id.clone()));
+        assert!(s.unblock(&rule.id));
+        assert!(s.find_match(&subject_of(&t, ID)).is_none());
     }
 
     #[test]
@@ -625,16 +549,27 @@ mod tests {
     }
 
     #[test]
-    fn persists_and_reloads() {
+    fn persists_reloads_and_upgrades_v1_files() {
         let dir = std::env::temp_dir().join(format!("pilpod_yt_{}_{}", std::process::id(), now_ms()));
         let path = dir.join(FILE_NAME);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            &path,
+            r#"{"version":1,"blocked":[{"videoId":"dQw4w9WgXcQ","title":"Song","url":"","blockedAtMs":5}],"history":[],"nextEventId":0}"#,
+        )
+        .unwrap();
         {
             let s = YoutubeBlockState::new(Some(path.clone()));
-            s.add(ID, "Song", None);
+            assert_eq!(s.snapshot().rules.len(), 1);
+            s.block(BlockRule::channel(CH, "Rick", now_ms(), BlockDuration::OneWeek).unwrap(), None);
         }
+        // The upgrade was written to disk as v2.
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains(&format!("\"version\": {}", store::STORE_VERSION)));
         let s = YoutubeBlockState::new(Some(path));
-        assert_eq!(s.snapshot().blocked.len(), 1);
-        assert_eq!(s.snapshot().history.len(), 1);
+        let snap = s.snapshot();
+        assert_eq!(snap.rules.len(), 2);
+        assert_eq!(snap.history.len(), 1);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

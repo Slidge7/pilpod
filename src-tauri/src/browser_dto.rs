@@ -182,6 +182,44 @@ pub struct TabMedia {
     /// True when this tab's video is currently in a Picture-in-Picture window.
     #[serde(default)]
     pub in_pip: bool,
+    /// YouTube only: the video that `title` and the channel fields describe.
+    /// Can differ from the tab URL's video for a moment during in-page
+    /// navigation — consumers must compare before trusting the metadata.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub video_id: String,
+    /// YouTube only: the channel id (`UC…`) of `video_id`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub channel_id: String,
+    /// YouTube only: the channel's display name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub channel_name: String,
+}
+
+impl Default for TabMedia {
+    fn default() -> Self {
+        Self {
+            playback_state: String::new(),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            artwork_url: String::new(),
+            duration: 0.0,
+            current_time: 0.0,
+            page_visible: false,
+            user_idle_ms: 0,
+            document_state: String::new(),
+            tab_volume: default_tab_volume(),
+            tab_muted: false,
+            can_seek: false,
+            can_pip: false,
+            can_next: false,
+            can_prev: false,
+            in_pip: false,
+            video_id: String::new(),
+            channel_id: String::new(),
+            channel_name: String::new(),
+        }
+    }
 }
 
 fn default_tab_volume() -> f64 {

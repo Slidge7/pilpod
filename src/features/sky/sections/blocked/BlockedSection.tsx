@@ -1,123 +1,174 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ComponentType, type ReactNode } from "react";
 import "./Blocked.css";
 import {
+  DURATIONS,
+  EVENT_KIND_LABEL,
+  MAX_KEYWORD_CHARS,
+  eventDetail,
+  eventSearchText,
+  expiryLabel,
+  expiryTitle,
+  matchesTerms,
+  ruleDetail,
+  ruleSearchText,
+  searchTerms,
+  useKeywordForm,
+  useNow,
   useYoutubeBlock,
+  when,
+  type BlockDuration,
   type BlockEvent,
-  type BlockedVideo,
+  type BlockRule,
   type ClearScope,
+  type RuleKind,
 } from "../../../youtube-block";
-import { IconBlock } from "../../../../shared/ui/icons";
+import { IconBlock, IconHistory, IconSkipForward } from "../../../../shared/ui/icons";
 import { SectionSidebar } from "../../navigation/SidebarSlot";
 import { ConfirmButton } from "../../ui/ConfirmButton";
 import { EmptyState } from "../../ui/EmptyState";
 import { FilterInput } from "../../ui/FilterInput";
 import { SectionLayout } from "../../ui/SectionLayout";
 
-type View = "blocked" | "mine" | "skipped";
+type RuleView = RuleKind;
+type HistoryView = "mine" | "skipped";
+type View = RuleView | HistoryView;
 
-const VIEWS: ReadonlyArray<{ view: View; label: string; hint: string }> = [
-  { view: "blocked", label: "Blocked videos", hint: "Skipped whenever they play out of focus" },
-  { view: "mine", label: "Your activity", hint: "Videos you blocked or unblocked" },
-  { view: "skipped", label: "Skipped", hint: "Blocked videos PilPod skipped for you" },
-];
-
-const CLEAR_SCOPE: Record<Exclude<View, "blocked">, ClearScope> = {
-  mine: "mine",
-  skipped: "skipped",
+type ViewInfo = {
+  view: View;
+  label: string;
+  hint: string;
+  Icon: ComponentType<{ className?: string }>;
 };
 
-function when(ms: number): string {
-  return new Date(ms).toLocaleString(undefined, {
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const RULE_VIEWS: ReadonlyArray<ViewInfo & { view: RuleView; empty: string }> = [
+  {
+    view: "keyword",
+    label: "Title keywords",
+    hint: "Skip videos whose title contains a word",
+    Icon: IconBlock,
+    empty: "Add a word or phrase above — any video with it in the title is skipped.",
+  },
+  {
+    view: "channel",
+    label: "Channels",
+    hint: "Every video of these channels",
+    Icon: IconBlock,
+    empty: "Use the block button on a playing YouTube tab in Live and choose “Whole channel”.",
+  },
+  {
+    view: "video",
+    label: "Videos",
+    hint: "Single videos",
+    Icon: IconBlock,
+    empty: "Use the block button on a YouTube tab in Live to block that video.",
+  },
+];
 
-function matches(text: string, terms: readonly string[]): boolean {
-  const hay = text.toLowerCase();
-  return terms.every((t) => hay.includes(t));
-}
+const HISTORY_VIEWS: ReadonlyArray<ViewInfo & { view: HistoryView }> = [
+  { view: "mine", label: "Your activity", hint: "Blocks, unblocks and ended blocks", Icon: IconHistory },
+  { view: "skipped", label: "Skipped", hint: "Videos PilPod skipped for you", Icon: IconSkipForward },
+];
+
+const CLEAR_SCOPE: Record<HistoryView, ClearScope> = { mine: "mine", skipped: "skipped" };
+
+const isRuleView = (v: View): v is RuleView => v === "keyword" || v === "channel" || v === "video";
 
 /**
- * Blocked — YouTube videos the user blocked, what they did, and what PilPod
- * skipped automatically. The rules live in Rust (`src-tauri/src/youtube_block`)
- * and run whether or not this window is open.
+ * Blocked — YouTube title keywords, channels and videos the user blocked (each
+ * for a set time or forever), what they did, and what PilPod skipped. The
+ * rules live in Rust (`src-tauri/src/youtube_block`) and run whether or not
+ * this window is open.
  */
 export default function BlockedSection() {
   const api = useYoutubeBlock();
-  const [view, setView] = useState<View>("blocked");
+  const [view, setView] = useState<View>("keyword");
   const [search, setSearch] = useState("");
-  const { blocked, history } = api.state;
+  const now = useNow(30_000, isRuleView(view));
 
-  const terms = useMemo(
-    () => search.toLowerCase().split(/\s+/).filter(Boolean),
-    [search],
-  );
-
-  const mine = useMemo(() => history.filter((e) => e.kind !== "skipped"), [history]);
-  const skipped = useMemo(() => history.filter((e) => e.kind === "skipped"), [history]);
+  const terms = useMemo(() => searchTerms(search), [search]);
+  const filter = search.trim();
 
   const counts: Record<View, number> = {
-    blocked: blocked.length,
-    mine: mine.length,
-    skipped: skipped.length,
+    keyword: api.byKind.keyword.length,
+    channel: api.byKind.channel.length,
+    video: api.byKind.video.length,
+    mine: api.activity.length,
+    skipped: api.skipped.length,
   };
 
-  const shownBlocked = blocked.filter((b) => matches(`${b.title} ${b.url}`, terms));
-  const shownMine = mine.filter((e) => matches(`${e.title} ${e.url}`, terms));
-  const shownSkipped = skipped.filter((e) => matches(`${e.title} ${e.url} ${e.browserName ?? ""}`, terms));
+  const current = [...RULE_VIEWS, ...HISTORY_VIEWS].find((v) => v.view === view)!;
 
-  const current = VIEWS.find((v) => v.view === view)!;
+  let body: ReactNode;
+  if (isRuleView(view)) {
+    const rules = api.byKind[view].filter((r) => matchesTerms(ruleSearchText(r), terms));
+    const info = RULE_VIEWS.find((v) => v.view === view)!;
+    body = (
+      <>
+        {view === "keyword" ? <KeywordForm add={api.addKeyword} /> : null}
+        {rules.length === 0 ? (
+          <EmptyState title={filter ? "No match" : `No ${info.label.toLowerCase()} blocked`}>
+            {filter ? `Nothing here matches “${filter}”.` : info.empty}
+          </EmptyState>
+        ) : (
+          <ul className="sky-blk">
+            {rules.map((r) => (
+              <RuleRow key={r.id} rule={r} now={now} onUnblock={() => void api.unblock(r.id)} />
+            ))}
+          </ul>
+        )}
+      </>
+    );
+  } else {
+    const events = (view === "mine" ? api.activity : api.skipped).filter((e) =>
+      matchesTerms(eventSearchText(e), terms),
+    );
+    body = (
+      <EventList
+        events={events}
+        empty={
+          filter ? (
+            <EmptyState title="No match">Nothing in this list matches “{filter}”.</EmptyState>
+          ) : view === "mine" ? (
+            <EmptyState title="No activity yet">
+              What you block or unblock, and timed blocks that end, are listed here.
+            </EmptyState>
+          ) : (
+            <EmptyState title="Nothing skipped yet">
+              Each time PilPod skips a blocked video it is recorded here.
+            </EmptyState>
+          )
+        }
+      />
+    );
+  }
 
   return (
     <>
       <SectionSidebar>
         <nav className="sky-subnav" aria-label="Blocked lists">
-          <h2 className="sky-sidebar__heading">Lists</h2>
-          <ul>
-            {VIEWS.map((v) => (
-              <li key={v.view}>
-                <button
-                  type="button"
-                  className="sky-subnav__item"
-                  aria-current={view === v.view ? "true" : undefined}
-                  onClick={() => setView(v.view)}
-                >
-                  <IconBlock className="sky-subnav__icon" />
-                  <span className="sky-subnav__text">
-                    <span className="sky-subnav__label">{v.label}</span>
-                    <span className="sky-subnav__sub">{v.hint}</span>
-                  </span>
-                  <span className="sky-nav__count">{counts[v.view]}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          <h2 className="sky-sidebar__heading">Blocked</h2>
+          <SubnavList items={RULE_VIEWS} current={view} counts={counts} onPick={setView} />
+          <h2 className="sky-sidebar__heading">History</h2>
+          <SubnavList items={HISTORY_VIEWS} current={view} counts={counts} onPick={setView} />
         </nav>
         <section className="sky-card-panel" aria-label="How blocking works">
           <h2 className="sky-sidebar__heading">How it works</h2>
           <p className="sky-setting__hint">
-            A blocked video is skipped the moment it plays in a tab you are not looking at. The tab
-            you are watching is never touched.
+            A video that matches a blocked keyword, channel or video is skipped the moment it plays in a
+            tab you are not looking at. The tab you are watching is never touched. Timed blocks lift
+            themselves when their time is up.
           </p>
         </section>
       </SectionSidebar>
 
       <SectionLayout
-        label="Blocked videos"
+        label="Blocked on YouTube"
         title={current.label}
         meta={current.hint}
         actions={
           <>
-            <FilterInput
-              value={search}
-              onChange={setSearch}
-              placeholder="Filter titles"
-              label="Filter blocked videos"
-            />
-            {view !== "blocked" && counts[view] > 0 ? (
+            <FilterInput value={search} onChange={setSearch} placeholder="Filter" label="Filter this list" />
+            {!isRuleView(view) && counts[view] > 0 ? (
               <ConfirmButton
                 className="sky-textbtn sky-textbtn--danger"
                 confirmLabel="Clear list?"
@@ -129,57 +180,107 @@ export default function BlockedSection() {
           </>
         }
       >
-        {view === "blocked" ? (
-          shownBlocked.length === 0 ? (
-            <EmptyState title={search.trim() ? "No match" : "Nothing blocked yet"}>
-              {search.trim()
-                ? `No blocked video has “${search.trim()}” in its title.`
-                : "Use the block button on a YouTube tab in Live to block that video."}
-            </EmptyState>
-          ) : (
-            <ul className="sky-blk">
-              {shownBlocked.map((b) => (
-                <BlockedRow key={b.videoId} video={b} onUnblock={() => void api.unblock(b.videoId)} />
-              ))}
-            </ul>
-          )
-        ) : (
-          <EventList
-            events={view === "mine" ? shownMine : shownSkipped}
-            empty={
-              search.trim() ? (
-                <EmptyState title="No match">Nothing in this list matches “{search.trim()}”.</EmptyState>
-              ) : view === "mine" ? (
-                <EmptyState title="No activity yet">Videos you block or unblock are listed here.</EmptyState>
-              ) : (
-                <EmptyState title="Nothing skipped yet">
-                  Each time PilPod skips a blocked video it is recorded here.
-                </EmptyState>
-              )
-            }
-          />
-        )}
+        {body}
       </SectionLayout>
     </>
   );
 }
 
-function BlockedRow({ video, onUnblock }: { video: BlockedVideo; onUnblock: () => void }) {
+function SubnavList({
+  items,
+  current,
+  counts,
+  onPick,
+}: {
+  items: ReadonlyArray<ViewInfo>;
+  current: View;
+  counts: Record<View, number>;
+  onPick: (view: View) => void;
+}) {
+  return (
+    <ul>
+      {items.map((v) => (
+        <li key={v.view}>
+          <button
+            type="button"
+            className="sky-subnav__item"
+            aria-current={current === v.view ? "true" : undefined}
+            onClick={() => onPick(v.view)}
+          >
+            <v.Icon className="sky-subnav__icon" />
+            <span className="sky-subnav__text">
+              <span className="sky-subnav__label">{v.label}</span>
+              <span className="sky-subnav__sub">{v.hint}</span>
+            </span>
+            <span className="sky-nav__count">{counts[v.view]}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function KeywordForm({ add }: { add: (phrase: string, duration: BlockDuration) => Promise<boolean> }) {
+  const form = useKeywordForm(add);
+  return (
+    <form
+      className="sky-blk-kw"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void form.submit();
+      }}
+    >
+      <input
+        className="sky-input sky-blk-kw__input"
+        value={form.phrase}
+        placeholder="Skip videos whose title contains…"
+        aria-label="Word or phrase to block in titles"
+        maxLength={MAX_KEYWORD_CHARS}
+        autoComplete="off"
+        onChange={(e) => form.setPhrase(e.target.value)}
+      />
+      <select
+        className="sky-select"
+        value={form.duration}
+        aria-label="Block for"
+        onChange={(e) => form.setDuration(e.target.value as BlockDuration)}
+      >
+        {DURATIONS.map((d) => (
+          <option key={d.value} value={d.value}>
+            {d.label}
+          </option>
+        ))}
+      </select>
+      <button type="submit" className="sky-btn sky-btn--primary" disabled={!form.canSubmit}>
+        Block keyword
+      </button>
+      {form.error ? <p className="sky-inline-error sky-blk-kw__error">{form.error}</p> : null}
+    </form>
+  );
+}
+
+function RuleRow({ rule, now, onUnblock }: { rule: BlockRule; now: number; onUnblock: () => void }) {
+  const timed = rule.expiresAtMs != null;
   return (
     <li className="sky-blk__row">
       <span className="sky-blk__main">
-        <span className="sky-blk__title" title={video.title}>
-          {video.title}
+        <span className="sky-blk__title" title={rule.label}>
+          {rule.kind === "keyword" ? `“${rule.label}”` : rule.label}
         </span>
-        <span className="sky-blk__sub" title={video.url}>
-          {video.url}
+        <span className="sky-blk__sub" title={rule.url}>
+          {ruleDetail(rule)} · blocked {when(rule.blockedAtMs)}
         </span>
       </span>
-      <span className="sky-blk__time">Blocked {when(video.blockedAtMs)}</span>
+      <span
+        className={`sky-blk__expiry${timed ? " sky-blk__expiry--timed" : ""}`}
+        title={expiryTitle(rule)}
+      >
+        {expiryLabel(rule, now)}
+      </span>
       <ConfirmButton
         className="sky-textbtn"
         confirmLabel="Unblock?"
-        title="Stop skipping this video"
+        title="Stop skipping these videos"
         onConfirm={onUnblock}
       >
         Unblock
@@ -188,31 +289,19 @@ function BlockedRow({ video, onUnblock }: { video: BlockedVideo; onUnblock: () =
   );
 }
 
-const KIND_LABEL: Record<BlockEvent["kind"], string> = {
-  blocked: "Blocked",
-  unblocked: "Unblocked",
-  skipped: "Skipped",
-};
-
-function detail(e: BlockEvent): string {
-  if (e.kind !== "skipped") return e.url;
-  const how = e.action === "close" ? "closed the tab" : "moved to the next video";
-  return [e.browserName, how].filter(Boolean).join(" · ");
-}
-
-function EventList({ events, empty }: { events: BlockEvent[]; empty: React.ReactNode }) {
+function EventList({ events, empty }: { events: BlockEvent[]; empty: ReactNode }) {
   if (events.length === 0) return <>{empty}</>;
   return (
     <ul className="sky-blk">
       {events.map((e) => (
         <li key={e.id} className="sky-blk__row">
-          <span className={`sky-blk__kind sky-blk__kind--${e.kind}`}>{KIND_LABEL[e.kind]}</span>
+          <span className={`sky-blk__kind sky-blk__kind--${e.kind}`}>{EVENT_KIND_LABEL[e.kind]}</span>
           <span className="sky-blk__main">
             <span className="sky-blk__title" title={e.title}>
               {e.title}
             </span>
             <span className="sky-blk__sub" title={e.url}>
-              {detail(e)}
+              {eventDetail(e)}
             </span>
           </span>
           <span className="sky-blk__time">{when(e.atMs)}</span>
