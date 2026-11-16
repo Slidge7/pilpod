@@ -123,6 +123,112 @@ pub enum SkipAction {
     Next,
     /// Close the tab.
     Close,
+    /// Navigate the tab away from YouTube's current recommendation chain
+    /// (see [`EscapeTarget`]). Used instead of `Next` once the same channel
+    /// keeps coming back.
+    Escape,
+}
+
+// ── Same-channel loop escape ────────────────────────────────────────────────
+
+/// After this many skips of videos from the same channel in one tab, PilPod
+/// stops pressing "next" (YouTube would only suggest that channel again) and
+/// moves the tab to another recommendation chain.
+pub const ESCAPE_AFTER_SAME_CHANNEL: u32 = 3;
+
+/// A same-channel streak older than this starts over.
+pub const STREAK_WINDOW_MS: i64 = 30 * 60 * 1000;
+
+/// After an escape, a further escape of the same tab within this time goes to
+/// YouTube's home page (which does not autoplay) instead of another Mix — so
+/// escapes can never loop.
+pub const ESCAPE_MEMORY_MS: i64 = 30 * 60 * 1000;
+
+/// YouTube's home page. Nothing autoplays there.
+pub const HOME_URL: &str = "https://www.youtube.com/";
+
+/// Where an escape sends the tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EscapeTarget {
+    /// A YouTube Mix seeded from a video the user played without it being
+    /// blocked — playback goes on, along a different suggestion chain.
+    Mix { seed: String },
+    /// YouTube home: stops autoplay altogether.
+    Home,
+}
+
+impl EscapeTarget {
+    pub fn url(&self) -> String {
+        match self {
+            EscapeTarget::Mix { seed } => mix_url(seed),
+            EscapeTarget::Home => HOME_URL.to_string(),
+        }
+    }
+}
+
+/// A YouTube Mix (auto-generated radio playlist) that starts with `seed`.
+pub fn mix_url(seed: &str) -> String {
+    format!("https://www.youtube.com/watch?v={seed}&list=RD{seed}")
+}
+
+/// Skips of one channel's videos in a row, in one tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Streak {
+    pub channel_id: String,
+    /// Distinct videos skipped (retries on the same video count once).
+    pub count: u32,
+    pub last_video_id: String,
+    pub started_ms: i64,
+}
+
+/// Count a skip of `video_id` from `channel_id` into the tab's streak.
+/// A different channel, or a streak older than [`STREAK_WINDOW_MS`], starts a
+/// new one; the same video again (a retry) does not add to it.
+pub fn bump_streak(prev: Option<Streak>, channel_id: &str, video_id: &str, now_ms: i64) -> Streak {
+    match prev {
+        Some(mut s) if s.channel_id == channel_id && now_ms - s.started_ms <= STREAK_WINDOW_MS => {
+            if s.last_video_id != video_id {
+                s.count += 1;
+                s.last_video_id = video_id.to_string();
+            }
+            s
+        }
+        _ => Streak {
+            channel_id: channel_id.to_string(),
+            count: 1,
+            last_video_id: video_id.to_string(),
+            started_ms: now_ms,
+        },
+    }
+}
+
+/// A video the tab played that no rule blocked: the seed for an escape Mix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CleanVideo {
+    pub video_id: String,
+    pub channel_id: String,
+    pub title: String,
+}
+
+/// Where to send a tab that is stuck on `channel_id`.
+///
+/// A Mix needs a clean video that is not itself from that channel (a Mix seeded
+/// there would lead straight back) and no escape of this tab in the last
+/// [`ESCAPE_MEMORY_MS`]: if the Mix led to the same loop, the second escape
+/// goes home, where nothing autoplays — so this can never loop.
+pub fn choose_escape(
+    clean: Option<&CleanVideo>,
+    channel_id: &str,
+    last_escape_ms: Option<i64>,
+    now_ms: i64,
+) -> EscapeTarget {
+    let escaped_recently = last_escape_ms.is_some_and(|at| now_ms - at < ESCAPE_MEMORY_MS);
+    match clean {
+        Some(c) if !escaped_recently && c.channel_id != channel_id && valid_video_id(&c.video_id) => {
+            EscapeTarget::Mix { seed: c.video_id.clone() }
+        }
+        _ => EscapeTarget::Home,
+    }
 }
 
 /// What to do for the `attempt`-th (1-based) skip of a tab.
@@ -202,6 +308,57 @@ mod tests {
         assert_eq!(choose_action(true, MAX_NEXT_ATTEMPTS), SkipAction::Next);
         assert_eq!(choose_action(true, MAX_NEXT_ATTEMPTS + 1), SkipAction::Close);
         assert_eq!(choose_action(false, 1), SkipAction::Close);
+    }
+
+    const CH_A: &str = "UCaaaaaaaaaaaaaaaaaaaaaa";
+    const CH_B: &str = "UCbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn streak_counts_distinct_videos_of_one_channel() {
+        let s = bump_streak(None, CH_A, "AAAAAAAAAA1", 0);
+        assert_eq!(s.count, 1);
+        // A retry on the same video does not count twice.
+        let s = bump_streak(Some(s), CH_A, "AAAAAAAAAA1", 1_000);
+        assert_eq!(s.count, 1);
+        let s = bump_streak(Some(s), CH_A, "AAAAAAAAAA2", 2_000);
+        let s = bump_streak(Some(s), CH_A, "AAAAAAAAAA3", 3_000);
+        assert_eq!(s.count, ESCAPE_AFTER_SAME_CHANNEL);
+        // Another channel starts over.
+        let s = bump_streak(Some(s), CH_B, "BBBBBBBBBB1", 4_000);
+        assert_eq!((s.channel_id.as_str(), s.count), (CH_B, 1));
+    }
+
+    #[test]
+    fn streak_resets_after_its_window() {
+        let s = bump_streak(None, CH_A, "AAAAAAAAAA1", 0);
+        let s = bump_streak(Some(s), CH_A, "AAAAAAAAAA2", STREAK_WINDOW_MS);
+        assert_eq!(s.count, 2);
+        let s = bump_streak(Some(s), CH_A, "AAAAAAAAAA3", STREAK_WINDOW_MS + 1);
+        assert_eq!((s.count, s.started_ms), (1, STREAK_WINDOW_MS + 1));
+    }
+
+    #[test]
+    fn escape_prefers_a_mix_then_falls_back_home() {
+        let clean = CleanVideo {
+            video_id: "CCCCCCCCCCC".into(),
+            channel_id: CH_B.into(),
+            title: "Fine".into(),
+        };
+        let mix = EscapeTarget::Mix { seed: "CCCCCCCCCCC".into() };
+        assert_eq!(choose_escape(Some(&clean), CH_A, None, 0), mix);
+        assert_eq!(
+            mix.url(),
+            "https://www.youtube.com/watch?v=CCCCCCCCCCC&list=RDCCCCCCCCCCC"
+        );
+        // Nothing clean to seed from.
+        assert_eq!(choose_escape(None, CH_A, None, 0), EscapeTarget::Home);
+        // The clean video is from the looping channel itself.
+        assert_eq!(choose_escape(Some(&clean), CH_B, None, 0), EscapeTarget::Home);
+        // Already escaped recently (the Mix led back to the loop): home.
+        assert_eq!(choose_escape(Some(&clean), CH_A, Some(0), ESCAPE_MEMORY_MS - 1), EscapeTarget::Home);
+        // Long after that escape, a Mix is fine again.
+        assert_eq!(choose_escape(Some(&clean), CH_A, Some(0), ESCAPE_MEMORY_MS), mix);
+        assert_eq!(EscapeTarget::Home.url(), HOME_URL);
     }
 
     #[test]

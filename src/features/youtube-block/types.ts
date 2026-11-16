@@ -30,6 +30,12 @@ export type BlockRule = {
  */
 export type BlockEventKind = "blocked" | "unblocked" | "expired" | "skipped";
 
+/** What a skip did (`SkipKind` in Rust). */
+export type SkipAction = "next" | "close" | "escape";
+
+/** Where an `escape` sent the tab (`EscapeTo` in Rust). */
+export type EscapeTo = "mix" | "home";
+
 export type BlockEvent = {
   id: number;
   kind: BlockEventKind;
@@ -41,12 +47,19 @@ export type BlockEvent = {
   atMs: number;
   videoId?: string;
   browserName?: string;
-  /** Only on `skipped`: moved to the next video, or closed the tab. */
-  action?: "next" | "close";
+  /**
+   * Only on `skipped`: moved to the next video, closed the tab, or — when the
+   * same channel kept coming back — moved the tab to another suggestion chain.
+   */
+  action?: SkipAction;
   /** Only on `skipped` by a channel/keyword rule: that rule's label. */
   reason?: string;
   /** Only on `blocked`: when the block ends (absent = forever). */
   expiresAtMs?: number;
+  /** Only on an `escape` skip: the channel the tab was moved away from. */
+  escapedFrom?: string;
+  /** Only on an `escape` skip: a Mix of a video the user watched, or YouTube home. */
+  escapeTo?: EscapeTo;
 };
 
 export type YoutubeBlockState = {

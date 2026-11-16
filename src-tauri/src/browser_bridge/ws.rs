@@ -425,9 +425,10 @@ fn ingest_and_push(
         return;
     }
 
-    // Skip blocked YouTube videos in tabs the user is not looking at. Runs on
-    // every full/delta, so a tab that loses focus is caught on the very next
-    // snapshot. A focused tab is never touched (see `youtube_block::logic`).
+    // Skip blocked YouTube videos that autoplay in tabs the user is not
+    // watching. Runs on every full/delta. A focused tab is never touched, nor a
+    // blocked video the user saw in focus while its tab stays on it; tabs stuck
+    // on one channel are moved to another suggestion chain (see `youtube_block`).
     crate::youtube_block::enforce(
         &ctx.app,
         session.browser_id.as_deref().unwrap_or_default(),

@@ -80,6 +80,22 @@ describe("eventDetail", () => {
     );
   });
 
+  it("explains an escape from a same-channel loop", () => {
+    expect(
+      eventDetail(
+        event({ browserName: "Edge", action: "escape", escapedFrom: "Rick Astley", escapeTo: "mix" }),
+      ),
+    ).toBe("Edge · moved away from channel Rick Astley’s suggestions (started a Mix from a video you watched)");
+    expect(
+      eventDetail(
+        event({ action: "escape", escapedFrom: "Rick", escapeTo: "home", ruleKind: "channel", reason: "Rick" }),
+      ),
+    ).toBe("moved away from channel Rick’s suggestions (opened YouTube home)");
+    expect(
+      eventDetail(event({ action: "escape", escapeTo: "home", ruleKind: "keyword", reason: "lofi" })),
+    ).toBe("moved away from a channel’s suggestions (opened YouTube home) · title has “lofi”");
+  });
+
   it("describes the user's own actions", () => {
     expect(eventDetail(event({ kind: "blocked", ruleKind: "channel" }))).toBe("Channel · forever");
     expect(eventDetail(event({ kind: "blocked", ruleKind: "keyword", expiresAtMs: NOW + HOUR }))).toMatch(

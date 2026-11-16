@@ -69,13 +69,25 @@ export function ruleDetail(rule: BlockRule): string {
   }
 }
 
+/** What a skip did, in words. */
+function skipHow(e: BlockEvent): string {
+  if (e.action === "close") return "closed the tab";
+  if (e.action !== "escape") return "moved to the next video";
+  const from = e.escapedFrom ? `channel ${e.escapedFrom}’s` : "a channel’s";
+  const to = e.escapeTo === "home" ? "opened YouTube home" : "started a Mix from a video you watched";
+  return `moved away from ${from} suggestions (${to})`;
+}
+
 /** The second line of a history row. */
 export function eventDetail(e: BlockEvent): string {
   if (e.kind === "skipped") {
-    const how = e.action === "close" ? "closed the tab" : "moved to the next video";
+    const how = skipHow(e);
     const why =
       e.ruleKind === "channel" && e.reason
-        ? `channel ${e.reason}`
+        ? // An escape already names the channel.
+          e.action === "escape" && e.reason === e.escapedFrom
+          ? null
+          : `channel ${e.reason}`
         : e.ruleKind === "keyword" && e.reason
           ? `title has “${e.reason}”`
           : null;

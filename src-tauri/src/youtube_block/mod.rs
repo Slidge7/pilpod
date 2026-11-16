@@ -1,6 +1,7 @@
 //! YouTube blocker — block a video, a whole channel, or every video whose title
 //! contains a keyword, for a chosen time (1 hour … 1 week, or forever), and
-//! skip matching videos whenever they play in a tab the user is not looking at.
+//! skip matching videos when YouTube autoplays them in a tab the user is not
+//! watching.
 //!
 //! Flow
 //!   * The user blocks a video or its channel from a tab card
@@ -11,18 +12,35 @@
 //!     whose video matches an active rule is skipped immediately — the player's
 //!     "next", or closing the tab when "next" is unavailable or did not work —
 //!     and a `skipped` history entry is recorded with the rule that matched.
-//!   * **A tab that is in focus is never skipped** (see [`logic::in_focus`]:
-//!     the selected tab of the browser window that has OS focus). When the user
-//!     switches away, the next snapshot reports it unfocused and it is skipped.
+//!   * **A video the user chose to watch is never skipped.** Blocking exists to
+//!     stop YouTube's *autoplay* from playing blocked content in the
+//!     background. A tab that is in focus (see [`logic::in_focus`]: the
+//!     selected tab of the browser window that has OS focus) is left alone, and
+//!     a blocked video seen in a focused tab — opened by the user, or arrived by
+//!     autoplay while they were looking — stays exempt after they switch away,
+//!     for as long as that tab stays on that video ([`memory::TabMemory`]).
+//!     Once the tab moves to another video, that one is checked normally.
+//!     A rule the user creates *after* the exemption started (they blocked the
+//!     video on purpose) overrides it.
+//!   * **Same-channel loops are broken.** After a skip YouTube tends to suggest
+//!     the same channel again and again. When videos of one channel have been
+//!     skipped [`logic::ESCAPE_AFTER_SAME_CHANNEL`] times in a tab (within
+//!     [`logic::STREAK_WINDOW_MS`]), PilPod stops pressing "next" and navigates
+//!     the tab (`nav` frame) to a YouTube Mix seeded from the last video that
+//!     tab played without being blocked — or to YouTube home when there is
+//!     none, or when the tab already escaped recently ([`logic::choose_escape`]).
+//!     Recorded as a `skipped` entry with action `escape`. YouTube's own
+//!     "Not interested" buttons are never touched.
 //!   * Timed rules stop matching the moment they end; a background sweep drops
 //!     them, logs `expired`, and refreshes the UI.
 //!   * Channel and keyword rules use metadata the companion tags with the video
 //!     it describes, and only when that video is the one in the tab's URL — see
 //!     [`subject_of`].
 //!
-//! Layout: `logic` (URL/title rules) → `rules` (rule model, durations,
-//! matching) → `store` (persisted data and its transitions) — all pure and
-//! unit-tested — → this file (locking, persistence, commands, bridge hook).
+//! Layout: `logic` (URL/title rules, skip/escape decisions) → `rules` (rule
+//! model, durations, matching) → `store` (persisted data and its transitions)
+//! → `memory` (per-tab memory between snapshots) — all pure and unit-tested —
+//! → this file (locking, persistence, commands, bridge hook).
 //! Persistence is one small JSON file written atomically,
 //! `app_data_dir()/youtube_block.json`.
 //!
@@ -32,10 +50,11 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 pub mod logic;
+pub mod memory;
 pub mod rules;
 pub mod store;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -43,7 +62,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::browser_dto::BrowserTab;
-use logic::SkipAction;
+use logic::{CleanVideo, EscapeTarget, SkipAction};
+use memory::TabMemory;
 use rules::{BlockDuration, BlockRule, Subject};
 use store::{ClearScope, Snapshot, StoreData};
 
@@ -127,6 +147,21 @@ pub struct YoutubeBlockState {
     data: Mutex<StoreData>,
     path: Option<PathBuf>,
     guards: Mutex<HashMap<(String, i64), Guard>>,
+    /// Watched exemptions, clean videos and same-channel streaks, per tab.
+    memory: Mutex<TabMemory>,
+}
+
+/// What [`YoutubeBlockState::plan_tab`] decided for one tab.
+#[derive(Debug, Clone)]
+struct TabPlan {
+    rule: BlockRule,
+    video_id: String,
+    /// The video's title for the history entry.
+    title: String,
+    /// `Next` or `Close`; `Escape` comes with `escape`.
+    action: SkipAction,
+    /// Where to send the tab, and the channel it is escaping (display name).
+    escape: Option<(EscapeTarget, String)>,
 }
 
 impl YoutubeBlockState {
@@ -139,6 +174,7 @@ impl YoutubeBlockState {
             data: Mutex::new(data),
             path,
             guards: Mutex::new(HashMap::new()),
+            memory: Mutex::new(TabMemory::default()),
         };
         if upgraded {
             state.persist(&lock(&state.data));
@@ -248,6 +284,107 @@ impl YoutubeBlockState {
     fn clear_guard(&self, browser_id: &str, tab_id: i64) {
         lock(&self.guards).remove(&(browser_id.to_string(), tab_id));
     }
+
+    /// `tabs` is the browser's full tab list: forget what we kept about tabs
+    /// that have closed since.
+    fn forget_closed(&self, browser_id: &str, tabs: &[BrowserTab]) {
+        let open: HashSet<i64> = tabs.iter().map(|t| t.tab_id).collect();
+        lock(&self.memory).retain_open(browser_id, &open);
+        lock(&self.guards).retain(|(b, t), _| b != browser_id || open.contains(t));
+    }
+
+    /// Decide what to do with one tab of a snapshot, updating the per-tab
+    /// memory on the way. `None`: leave the tab alone. `can_escape`: the
+    /// browser can be told to navigate a tab (`nav` frame negotiated).
+    fn plan_tab(&self, browser_id: &str, tab: &BrowserTab, now_ms: i64, can_escape: bool) -> Option<TabPlan> {
+        let tab_id = tab.tab_id;
+        let video_id = logic::video_id(&tab.url);
+        lock(&self.memory).observe(browser_id, tab_id, video_id.as_deref());
+        let Some(video_id) = video_id else {
+            self.clear_guard(browser_id, tab_id);
+            return None;
+        };
+        let subject = subject_of(tab, &video_id);
+        let Some(rule) = self.find_match(&subject) else {
+            self.clear_guard(browser_id, tab_id);
+            // Remember it as a seed for an escape Mix — only once the
+            // companion's metadata is about this very video, so channel and
+            // keyword rules really were checked.
+            if let (Some(channel_id), Some(meta)) = (subject.channel_id, tab.media.as_ref()) {
+                lock(&self.memory).note_clean(
+                    browser_id,
+                    tab_id,
+                    CleanVideo {
+                        video_id: video_id.clone(),
+                        channel_id: channel_id.to_string(),
+                        title: meta.title.clone(),
+                    },
+                );
+            }
+            return None;
+        };
+        // The user is looking at it: they chose to watch it. Leave it alone,
+        // now and after they switch away, while the tab stays on this video.
+        if logic::in_focus(tab.active, tab.window_focused) {
+            lock(&self.memory).watch(browser_id, tab_id, &video_id, now_ms);
+            return None;
+        }
+        if lock(&self.memory).is_watched(browser_id, tab_id, &video_id, rule.blocked_at_ms) {
+            return None;
+        }
+        let can_next = tab.media.as_ref().is_some_and(|m| m.can_next);
+        let mut action = self.plan_skip(browser_id, tab_id, &video_id, can_next)?;
+        let mut escape = None;
+        if action == SkipAction::Next {
+            if let Some(channel_id) = subject.channel_id {
+                let target = lock(&self.memory).count_skip(browser_id, tab_id, channel_id, &video_id, now_ms, |seed| {
+                    self.find_match(&Subject::new(&seed.video_id, Some(&seed.channel_id), Some(&seed.title)))
+                        .is_none()
+                });
+                if let (Some(target), true) = (target, can_escape) {
+                    let channel = tab
+                        .media
+                        .as_ref()
+                        .map(|m| m.channel_name.trim())
+                        .filter(|n| !n.is_empty())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| match rule.kind {
+                            rules::RuleKind::Channel => rule.label.clone(),
+                            _ => channel_id.to_string(),
+                        });
+                    action = SkipAction::Escape;
+                    escape = Some((target, channel));
+                }
+            }
+        }
+        let title = tab
+            .media
+            .as_ref()
+            .filter(|m| m.video_id.is_empty() || m.video_id == video_id)
+            .map(|m| m.title.as_str())
+            .filter(|t| !t.trim().is_empty())
+            .unwrap_or(&tab.title)
+            .to_string();
+        Some(TabPlan {
+            rule,
+            video_id,
+            title,
+            action,
+            escape,
+        })
+    }
+
+    /// The tab was sent away from its recommendation chain.
+    fn escaped(&self, browser_id: &str, tab_id: i64, now_ms: i64) {
+        lock(&self.memory).escaped(browser_id, tab_id, now_ms);
+    }
+
+    fn record_escape(&self, plan: &TabPlan, browser_name: &str, channel: &str, target: &EscapeTarget) {
+        self.update(|d| {
+            d.record_escape(&plan.rule, &plan.video_id, &plan.title, browser_name, channel, target, now_ms());
+            ((), true)
+        });
+    }
 }
 
 /// Register state and start the expiry sweep. Never fails the app — a store
@@ -307,9 +444,10 @@ fn subject_of<'a>(tab: &'a BrowserTab, video_id: &'a str) -> Subject<'a> {
     )
 }
 
-/// Check one browser's tabs and skip every blocked video that is not in focus.
-/// Called by the bridge on each `full`/`delta`. (Needs the browser bridge —
-/// Windows only.)
+/// Check one browser's tabs and skip every blocked video that autoplayed in a
+/// tab the user is not watching (see the module docs). Called by the bridge on
+/// each `full`/`delta` with the browser's full tab list. (Needs the browser
+/// bridge — Windows only.)
 #[cfg(windows)]
 pub fn enforce(
     app: &AppHandle,
@@ -322,44 +460,40 @@ pub fn enforce(
     let Some(state) = app.try_state::<YoutubeBlockState>() else {
         return;
     };
+    state.forget_closed(browser_id, tabs);
+    let can_escape = crate::browser_bridge::ws_supports_nav(ws, browser_id);
+    let now = now_ms();
     let mut changed = false;
     for tab in tabs {
-        let matched = logic::video_id(&tab.url).and_then(|video_id| {
-            let rule = state.find_match(&subject_of(tab, &video_id))?;
-            Some((video_id, rule))
-        });
-        let Some((video_id, rule)) = matched else {
-            state.clear_guard(browser_id, tab.tab_id);
+        let Some(mut plan) = state.plan_tab(browser_id, tab, now, can_escape) else {
             continue;
         };
-        // The one rule that must never bend: a tab being watched is left alone.
-        if logic::in_focus(tab.active, tab.window_focused) {
-            continue;
+        if let Some((target, channel)) = plan.escape.clone() {
+            let frame = crate::browser_bridge::protocol::frames::ServerMsg::Nav {
+                id: format!("yb-{}-{now}", tab.tab_id),
+                tab_id: tab.tab_id,
+                url: target.url(),
+            };
+            if crate::browser_bridge::push_ws_frame(ws, browser_id, &frame) {
+                log::info!(
+                    "[youtube-block] tab {} kept landing on {channel}: sent to {}",
+                    tab.tab_id,
+                    target.url()
+                );
+                state.escaped(browser_id, tab.tab_id, now);
+                state.record_escape(&plan, browser_name, &channel, &target);
+                changed = true;
+                continue;
+            }
+            // No live socket for the jump: skip the usual way this time.
+            plan.action = SkipAction::Next;
         }
-        let can_next = tab.media.as_ref().is_some_and(|m| m.can_next);
-        let Some(action) = state.plan_skip(browser_id, tab.tab_id, &video_id, can_next) else {
-            continue;
-        };
-        let name = match action {
-            SkipAction::Next => "next",
+        let name = match plan.action {
             SkipAction::Close => "closeTab",
+            SkipAction::Next | SkipAction::Escape => "next",
         };
-        crate::browser_tabs::enqueue_browser_command(
-            queue,
-            Some(ws),
-            browser_id,
-            tab.tab_id as i32,
-            name,
-            None,
-        );
-        let title = tab
-            .media
-            .as_ref()
-            .filter(|m| m.video_id.is_empty() || m.video_id == video_id)
-            .map(|m| m.title.as_str())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or(&tab.title);
-        state.record_skip(&rule, &video_id, title, browser_name, action);
+        crate::browser_tabs::enqueue_browser_command(queue, Some(ws), browser_id, tab.tab_id as i32, name, None);
+        state.record_skip(&plan.rule, &plan.video_id, &plan.title, browser_name, plan.action);
         changed = true;
     }
     if changed {
@@ -546,6 +680,138 @@ mod tests {
         assert_eq!(s.plan_skip("b", 1, "AAAAAAAAAAA", true), Some(SkipAction::Next));
         s.clear_guard("b", 1);
         assert_eq!(s.plan_skip("b", 1, ID, true), Some(SkipAction::Next));
+    }
+
+    const LOOP: &str = "UCaaaaaaaaaaaaaaaaaaaaaa";
+    const OK_CH: &str = "UCbbbbbbbbbbbbbbbbbbbbbb";
+
+    /// A YouTube tab on `video` whose companion metadata is about that video.
+    fn yt_tab(tab_id: i64, video: &str, channel: &str, focused: bool) -> BrowserTab {
+        BrowserTab {
+            tab_id,
+            url: logic::watch_url(video),
+            title: format!("{video} - YouTube"),
+            active: focused,
+            window_focused: focused,
+            media: Some(TabMedia {
+                title: format!("Video {video}"),
+                video_id: video.into(),
+                channel_id: channel.into(),
+                channel_name: "Loop Channel".into(),
+                can_next: true,
+                ..TabMedia::default()
+            }),
+            ..BrowserTab::default()
+        }
+    }
+
+    fn block_loop_channel(s: &YoutubeBlockState) {
+        s.block(BlockRule::channel(LOOP, "Loop", now_ms(), BlockDuration::Forever).unwrap(), None);
+    }
+
+    fn action(s: &YoutubeBlockState, tab: &BrowserTab, can_escape: bool) -> Option<SkipAction> {
+        s.plan_tab("b", tab, now_ms(), can_escape).map(|p| p.action)
+    }
+
+    #[test]
+    fn a_video_seen_in_focus_is_not_skipped_after_switching_away() {
+        let s = state();
+        block_loop_channel(&s);
+        // The user opens a blocked video and watches it.
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, true), true), None);
+        // They switch to another tab or app: same video, now unfocused.
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), None);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), None);
+        // Another tab showing the same video was never watched: skipped.
+        assert_eq!(action(&s, &yt_tab(2, "AAAAAAAAAA1", LOOP, false), true), Some(SkipAction::Next));
+    }
+
+    #[test]
+    fn autoplay_to_a_new_blocked_video_while_unfocused_is_skipped() {
+        let s = state();
+        block_loop_channel(&s);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, true), true), None);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), None);
+        // Autoplay continues to another blocked video: checked normally.
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA2", LOOP, false), true), Some(SkipAction::Next));
+    }
+
+    #[test]
+    fn a_blocked_video_autoplayed_in_front_of_the_user_is_exempt() {
+        let s = state();
+        block_loop_channel(&s);
+        assert_eq!(action(&s, &yt_tab(1, "CCCCCCCCCCC", OK_CH, true), true), None);
+        // Autoplay brings a blocked video while the user is looking.
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, true), true), None);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), None);
+    }
+
+    #[test]
+    fn blocking_the_watched_video_afterwards_still_skips_it() {
+        let s = state();
+        block_loop_channel(&s);
+        let start = now_ms();
+        assert!(s.plan_tab("b", &yt_tab(1, ID, LOOP, true), start, true).is_none());
+        // The user then blocks this very video on purpose.
+        s.block(BlockRule::video(ID, "Song", start + 1, BlockDuration::Forever), None);
+        let plan = s.plan_tab("b", &yt_tab(1, ID, LOOP, false), start + 2, true).unwrap();
+        assert_eq!(plan.action, SkipAction::Next);
+    }
+
+    #[test]
+    fn closed_tabs_lose_their_exemption() {
+        let s = state();
+        block_loop_channel(&s);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, true), true), None);
+        s.forget_closed("b", &[]);
+        // A new tab that reuses the id is not covered.
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), Some(SkipAction::Next));
+    }
+
+    #[test]
+    fn third_same_channel_skip_escapes_to_a_mix_of_a_clean_video() {
+        let s = state();
+        block_loop_channel(&s);
+        // A video the user was fine with, then autoplay drifts into the loop.
+        assert_eq!(action(&s, &yt_tab(1, "CCCCCCCCCCC", OK_CH, false), true), None);
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA1", LOOP, false), true), Some(SkipAction::Next));
+        assert_eq!(action(&s, &yt_tab(1, "AAAAAAAAAA2", LOOP, false), true), Some(SkipAction::Next));
+        let plan = s.plan_tab("b", &yt_tab(1, "AAAAAAAAAA3", LOOP, false), now_ms(), true).unwrap();
+        assert_eq!(plan.action, SkipAction::Escape);
+        let (target, channel) = plan.escape.unwrap();
+        assert_eq!(target, EscapeTarget::Mix { seed: "CCCCCCCCCCC".into() });
+        assert_eq!(channel, "Loop Channel");
+    }
+
+    #[test]
+    fn no_escape_without_navigation_support() {
+        let s = state();
+        block_loop_channel(&s);
+        for v in ["AAAAAAAAAA1", "AAAAAAAAAA2", "AAAAAAAAAA3", "AAAAAAAAAA4"] {
+            assert_eq!(action(&s, &yt_tab(1, v, LOOP, false), false), Some(SkipAction::Next));
+        }
+    }
+
+    #[test]
+    fn escape_goes_home_when_the_mix_leads_back() {
+        let s = state();
+        block_loop_channel(&s);
+        let now = now_ms();
+        s.plan_tab("b", &yt_tab(1, "CCCCCCCCCCC", OK_CH, false), now, true);
+        for v in ["AAAAAAAAAA1", "AAAAAAAAAA2"] {
+            s.plan_tab("b", &yt_tab(1, v, LOOP, false), now, true);
+        }
+        let first = s.plan_tab("b", &yt_tab(1, "AAAAAAAAAA3", LOOP, false), now, true).unwrap();
+        assert!(matches!(first.escape, Some((EscapeTarget::Mix { .. }, _))));
+        s.escaped("b", 1, now);
+        // The Mix starts on the clean seed, then lands on the same channel again.
+        assert!(s.plan_tab("b", &yt_tab(1, "CCCCCCCCCCC", OK_CH, false), now + 1, true).is_none());
+        for v in ["AAAAAAAAAA4", "AAAAAAAAAA5"] {
+            let p = s.plan_tab("b", &yt_tab(1, v, LOOP, false), now + 2, true).unwrap();
+            assert_eq!(p.action, SkipAction::Next);
+        }
+        let second = s.plan_tab("b", &yt_tab(1, "AAAAAAAAAA6", LOOP, false), now + 3, true).unwrap();
+        assert_eq!(second.escape.map(|(t, _)| t), Some(EscapeTarget::Home));
     }
 
     #[test]

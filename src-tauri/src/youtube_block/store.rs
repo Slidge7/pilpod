@@ -10,7 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::logic::{self, SkipAction};
+use super::logic::{self, EscapeTarget, SkipAction};
 use super::rules::{self, BlockRule, RuleKind, Subject};
 
 pub const STORE_VERSION: u32 = 2;
@@ -37,6 +37,9 @@ pub enum EventKind {
 pub enum SkipKind {
     Next,
     Close,
+    /// The same channel kept coming back: the tab was sent to another
+    /// suggestion chain (see [`EscapeTo`]) instead of pressing "next".
+    Escape,
 }
 
 impl From<SkipAction> for SkipKind {
@@ -44,6 +47,26 @@ impl From<SkipAction> for SkipKind {
         match a {
             SkipAction::Next => SkipKind::Next,
             SkipAction::Close => SkipKind::Close,
+            SkipAction::Escape => SkipKind::Escape,
+        }
+    }
+}
+
+/// Where an `escape` sent the tab.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EscapeTo {
+    /// A YouTube Mix started from a video the user played without it being blocked.
+    Mix,
+    /// YouTube home (nothing autoplays there).
+    Home,
+}
+
+impl From<&EscapeTarget> for EscapeTo {
+    fn from(t: &EscapeTarget) -> Self {
+        match t {
+            EscapeTarget::Mix { .. } => EscapeTo::Mix,
+            EscapeTarget::Home => EscapeTo::Home,
         }
     }
 }
@@ -75,6 +98,13 @@ pub struct BlockEvent {
     /// Only for `blocked`: when the block ends (`None` = forever).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expires_at_ms: Option<i64>,
+    /// Only for an `escape` skip: the channel whose suggestions the tab was
+    /// moved away from (display name, or its id when the name is unknown).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escaped_from: Option<String>,
+    /// Only for an `escape` skip: where the tab was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub escape_to: Option<EscapeTo>,
 }
 
 impl BlockEvent {
@@ -91,6 +121,8 @@ impl BlockEvent {
             action: None,
             reason: None,
             expires_at_ms: None,
+            escaped_from: None,
+            escape_to: None,
         }
     }
 }
@@ -259,6 +291,37 @@ impl StoreData {
         action: SkipAction,
         now_ms: i64,
     ) {
+        let event = Self::skip_event(rule, video_id, title, browser_name, action, now_ms);
+        self.push_event(event);
+    }
+
+    /// Log that the tab showing `video_id` was moved away from `channel`'s
+    /// suggestions to `target`, because `rule` matched once again.
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_escape(
+        &mut self,
+        rule: &BlockRule,
+        video_id: &str,
+        title: &str,
+        browser_name: &str,
+        channel: &str,
+        target: &EscapeTarget,
+        now_ms: i64,
+    ) {
+        let mut event = Self::skip_event(rule, video_id, title, browser_name, SkipAction::Escape, now_ms);
+        event.escaped_from = Some(channel.trim().to_string()).filter(|c| !c.is_empty());
+        event.escape_to = Some(target.into());
+        self.push_event(event);
+    }
+
+    fn skip_event(
+        rule: &BlockRule,
+        video_id: &str,
+        title: &str,
+        browser_name: &str,
+        action: SkipAction,
+        now_ms: i64,
+    ) -> BlockEvent {
         let title = logic::clean_title(title);
         let title = if !title.is_empty() {
             title
@@ -267,7 +330,7 @@ impl StoreData {
         } else {
             video_id.to_string()
         };
-        self.push_event(BlockEvent {
+        BlockEvent {
             id: 0,
             kind: EventKind::Skipped,
             rule_kind: rule.kind,
@@ -279,7 +342,9 @@ impl StoreData {
             action: Some(action.into()),
             reason: (rule.kind != RuleKind::Video).then(|| rule.label.clone()),
             expires_at_ms: None,
-        });
+            escaped_from: None,
+            escape_to: None,
+        }
     }
 
     /// Remove history entries in `scope`. The rules themselves are never touched.
@@ -407,6 +472,33 @@ mod tests {
         s.record_skip(&vrule, VID, "  ", "Edge", SkipAction::Next, NOW);
         let e = s.history.last().unwrap();
         assert_eq!((e.title.as_str(), e.reason.as_deref()), ("Song", None));
+    }
+
+    #[test]
+    fn escapes_record_the_channel_and_where_the_tab_went() {
+        let mut s = store();
+        let (rule, _) = s.block(BlockRule::channel(CH, "Rick", NOW, BlockDuration::Forever).unwrap(), None);
+        let mix = EscapeTarget::Mix { seed: "CCCCCCCCCCC".into() };
+        s.record_escape(&rule, "AAAAAAAAAAA", "Again - YouTube", "Chrome", "Rick Astley", &mix, NOW);
+        let e = s.history.last().unwrap();
+        assert_eq!(e.kind, EventKind::Skipped);
+        assert_eq!(e.action, Some(SkipKind::Escape));
+        assert_eq!(e.escaped_from.as_deref(), Some("Rick Astley"));
+        assert_eq!(e.escape_to, Some(EscapeTo::Mix));
+        assert_eq!(e.title, "Again");
+
+        s.record_escape(&rule, "AAAAAAAAAAA", "Again", "Chrome", " ", &EscapeTarget::Home, NOW);
+        let e = s.history.last().unwrap();
+        assert_eq!((e.escaped_from.as_deref(), e.escape_to), (None, Some(EscapeTo::Home)));
+
+        // Wire format the UI reads.
+        let json = serde_json::to_value(e).unwrap();
+        assert_eq!(json["action"], "escape");
+        assert_eq!(json["escapeTo"], "home");
+        // Plain skips do not carry the escape fields.
+        s.record_skip(&rule, "AAAAAAAAAAA", "Again", "Chrome", SkipAction::Next, NOW);
+        let json = serde_json::to_value(s.history.last().unwrap()).unwrap();
+        assert!(json.get("escapeTo").is_none() && json.get("escapedFrom").is_none());
     }
 
     #[test]
