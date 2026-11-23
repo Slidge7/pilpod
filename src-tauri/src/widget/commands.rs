@@ -196,6 +196,14 @@ pub async fn widget_hide_main(app: AppHandle) -> Result<(), String> {
     off_webview_thread(app, crate::background::hide_main).await
 }
 
+/// Proof of life from the widget page, every few seconds while it is on
+/// screen. A chip whose page stops checking in has lost its renderer, and the
+/// watchdog replaces it — see [`super::watchdog`].
+#[tauri::command]
+pub fn widget_heartbeat() {
+    super::watchdog::note_heartbeat();
+}
+
 /// Re-run placement. Cheap escape hatch for the widget window to call once its
 /// content has laid out, and for recovering from a monitor topology change.
 #[tauri::command]

@@ -1,6 +1,6 @@
 import { mountChip } from "./features/widget/chip/mountChip";
 import "./features/widget/chip/chip.css";
-import { watchWidgetState } from "./features/widget/ipc";
+import { startHeartbeat, watchWidgetState } from "./features/widget/ipc";
 import { applyAppearance, readStoredAppearance } from "./theme/appearance";
 
 /**
@@ -33,3 +33,6 @@ applyAppearance(readStoredAppearance());
 const chip = mountChip(document.getElementById("chip") as HTMLElement);
 
 watchWidgetState((state) => chip.update(state));
+
+// Lets Rust tell a live chip from an invisible window whose renderer died.
+startHeartbeat();

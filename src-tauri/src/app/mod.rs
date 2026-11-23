@@ -70,6 +70,9 @@ pub fn run() {
             // window, or the dashboard as a flyout anchored to the chip's
             // corner.
             crate::background::restore(app_handle);
+            // From here on, a chip that something outside PilPod took away
+            // (Show desktop, a desktop switch, sleep) comes back by itself.
+            crate::widget::start_watchdog(app_handle);
         }
         // The dashboard being *destroyed* still ends PilPod.
         //

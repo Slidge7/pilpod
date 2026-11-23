@@ -46,9 +46,29 @@
 mod flyout;
 mod tray;
 
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 pub const MAIN_LABEL: &str = "main";
+
+/// `bool` payload: is the dashboard on screen. Sent to `main` only, and
+/// mirrored by `DASHBOARD_VISIBLE_EVENT` in `src/shared/dormant.ts`.
+///
+/// Hiding a window tells its webview nothing — the page still thinks it is
+/// visible and keeps animating and rendering every browser update into a
+/// window nobody can see. This event is how the dashboard learns to stop
+/// while it is away, and to catch up the moment it returns.
+pub const EVT_DASHBOARD_VISIBLE: &str = "dashboard://visible";
+
+/// Tell the dashboard page whether it is on screen.
+///
+/// Best-effort by design. A lost "hidden" leaves the page working as it
+/// always did; a lost "visible" is covered on the page side, which also wakes
+/// on focus and on any input. Neither is worth failing a show or a hide over.
+fn announce_visibility(app: &AppHandle, visible: bool) {
+    if let Err(e) = app.emit_to(MAIN_LABEL, EVT_DASHBOARD_VISIBLE, visible) {
+        log::warn!("[background] visibility announce failed: {e}");
+    }
+}
 
 /// Is the dashboard on screen right now?
 ///
@@ -121,6 +141,9 @@ fn open_main(app: &AppHandle, reanchor: bool) -> Result<(), String> {
     if main.is_minimized().unwrap_or(false) {
         main.unminimize().map_err(|e| e.to_string())?;
     }
+    // Before `show`, so the page is already catching up on what it missed
+    // while hidden by the time its first frame is on screen.
+    announce_visibility(app, true);
     main.show().map_err(|e| e.to_string())?;
     main.set_focus().map_err(|e| e.to_string())?;
 
@@ -176,6 +199,8 @@ pub fn hide_main(app: &AppHandle) -> Result<(), String> {
         return Err("main window not found".to_string());
     };
     main.hide().map_err(|e| e.to_string())?;
+    // Only once it is really gone: the page stops rendering on this.
+    announce_visibility(app, false);
     // Reconciles against the visibility we just changed: the chip appears iff
     // the widget is enabled.
     crate::widget::sync(app)

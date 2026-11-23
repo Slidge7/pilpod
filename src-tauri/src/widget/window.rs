@@ -57,7 +57,7 @@ fn to_rect(monitor: &tauri::Monitor) -> Rect {
 }
 
 /// Every work area currently available, in physical pixels.
-fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
+pub(super) fn work_areas(window: &WebviewWindow) -> Vec<Rect> {
     window
         .available_monitors()
         .unwrap_or_default()
@@ -212,6 +212,14 @@ pub fn ensure_placed(app: &AppHandle) -> Result<(), String> {
         .transparent(true)
         .shadow(false)
         .always_on_top(true)
+        // Never minimized, never maximized. "Show desktop" (Win+D, or the
+        // sliver at the far right of the taskbar — right next to a
+        // bottom-right chip), Win+M and Aero Shake minimize every window that
+        // has a minimize box. The chip had one and no taskbar button to come
+        // back from, so it simply vanished until the widget was toggled. An
+        // accessory that is always on top has no business being minimized.
+        .minimizable(false)
+        .maximizable(false)
         .visible(false)
         .focused(false);
 
@@ -241,17 +249,98 @@ pub fn ensure_placed(app: &AppHandle) -> Result<(), String> {
 }
 
 /// Put the chip on screen, building it first if this is its first appearance.
+///
+/// Also the repair path the watchdog uses, so it does not trust any state the
+/// window might be in: a placement failure does not keep the chip hidden, a
+/// minimized chip is restored, and tao's cached flags are not taken at their
+/// word.
 pub fn show(app: &AppHandle) -> Result<(), String> {
-    ensure_placed(app)?;
-    let Some(window) = find(app) else { return Ok(()) };
+    let placed = ensure_placed(app);
+    let Some(window) = find(app) else { return placed };
+    if let Err(e) = &placed {
+        // A monitor query can fail for a moment during a display change.
+        // Show the chip where it is; the watchdog re-places it shortly.
+        log::warn!("[widget] placement failed, showing in place: {e}");
+    }
+
+    // `show` does not restore a minimized window on Windows. A chip built by
+    // an older version could still be minimized, and the window is cheap to
+    // ask.
+    let was_parked = window.is_minimized().unwrap_or(false)
+        || window.is_maximized().unwrap_or(false);
+    if was_parked {
+        restore_without_focus(&window);
+    }
+
+    // tao applies visibility as a diff against its own flag: if the flag says
+    // "visible" while the OS window is not, `show` sends nothing at all.
+    // Clearing the flag first makes the next `show` real.
+    if !window.is_visible().unwrap_or(true) {
+        let _ = window.hide();
+    }
     window.show().map_err(|e| e.to_string())?;
-    // Re-assert topmost rather than trusting the flag set at build time.
-    // `show` does not reorder, and the one moment the chip shares the screen
-    // with the dashboard — previewing its own settings — is also the moment the
-    // dashboard may be pinned always-on-top and freshly focused, which would
-    // otherwise leave the chip stranded underneath the panel describing it.
+
+    // Re-assert topmost rather than trusting the flag set at build time. The
+    // one moment the chip shares the screen with the dashboard — previewing
+    // its own settings — is also the moment the dashboard may be pinned
+    // always-on-top and freshly focused, which would otherwise leave the chip
+    // stranded underneath the panel describing it.
+    //
+    // Toggled through `false`, because tao applies always-on-top as a diff too:
+    // asking for `true` when its flag already says `true` sends nothing to the
+    // OS, so the old one-liner here never re-asserted anything.
+    let _ = window.set_always_on_top(false);
     let _ = window.set_always_on_top(true);
+
+    if was_parked {
+        // Placement set while minimized moves the icon, not the window.
+        let _ = apply_layout(app, &window);
+    }
     Ok(())
+}
+
+/// Un-minimize / un-maximize without stealing focus from whatever the user is
+/// typing into. (`unminimize` is `SW_RESTORE`, which activates.)
+fn restore_without_focus(window: &WebviewWindow) {
+    #[cfg(windows)]
+    if let Ok(hwnd) = window.hwnd() {
+        use windows::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        }
+        return;
+    }
+    let _ = window.unminimize();
+    let _ = window.unmaximize();
+}
+
+/// Replace the widget window with a freshly built one — what turning the
+/// widget off and on again does, minus the user having to do it.
+///
+/// For the cases nothing short of a new webview fixes: a renderer that died,
+/// a transparent surface that came back from sleep painting nothing. Ends in
+/// the state `sync` would choose (hidden behind the dashboard, or shown), and
+/// built and placed either way so the dashboard still has a chip to unfold
+/// from.
+///
+/// Blocks briefly while the old window lets go of its label, so never call it
+/// from the event-loop thread. Only the watchdog does.
+pub fn rebuild(app: &AppHandle) -> Result<(), String> {
+    destroy(app)?;
+    for _ in 0..50 {
+        if find(app).is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    if find(app).is_some() {
+        return Err("the old widget window is still closing".to_string());
+    }
+    if !app.state::<WidgetStore>().is_enabled() {
+        return Ok(());
+    }
+    ensure_placed(app)?;
+    sync(app)
 }
 
 /// Tear the widget window down.
@@ -320,6 +409,11 @@ pub fn relayout(app: &AppHandle) -> Result<(), String> {
 fn attach_event_handlers(app: &AppHandle, window: &WebviewWindow) {
     let handle = app.clone();
     window.on_window_event(move |event| match event {
+        // Alt+F4 while the chip has focus. The chip goes away when the widget
+        // is turned off, not otherwise. (`destroy` does not pass through here.)
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+        }
         // Record where the user dragged the widget to.
         //
         // Two things are deliberately not recorded:

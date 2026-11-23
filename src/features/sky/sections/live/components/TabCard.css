@@ -137,8 +137,8 @@
   box-sizing: border-box;
   border-radius: 999px;
   color: #fff;
-  background: rgb(0 0 0 / 0.55);
-  backdrop-filter: blur(4px);
+  /* Plain tint, no backdrop blur — see `.sky-pill`. */
+  background: rgb(0 0 0 / 0.62);
 }
 
 .sky-flag--live {

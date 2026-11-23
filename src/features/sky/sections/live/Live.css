@@ -145,7 +145,7 @@
 }
 
 .sky-status--reconnecting .sky-status__dot {
-  animation: sky-pulse 1.2s ease-in-out infinite;
+  animation: sky-pulse 1.2s steps(3, jump-none) infinite;
 }
 
 .sky-status--no-ext {

@@ -365,3 +365,32 @@ export function mediaTimeLabel(m: TabMedia): string | null {
 export function formatDuration(secs: number): string {
   return formatMediaSeconds(secs);
 }
+
+/** Width the quantum is derived from: both seek tracks are roughly this wide. */
+const SEEK_BAR_NOMINAL_PX = 320;
+
+/**
+ * Seek-bar fill, 0–100.
+ *
+ * Position reports arrive several times a second, and writing each one to the
+ * DOM repaints the card every time for a movement of a fraction of a pixel.
+ * Unless `exact` (the user is scrubbing, or a skip is previewing), the time is
+ * snapped to the step that moves the bar about one pixel: 0.25 s for a short
+ * clip, up to 5 s for a long video. The bar looks the same and paints far less.
+ *
+ * Display only — every calculation (skip targets, seek settle, the time
+ * labels) keeps using the exact reported position.
+ */
+export function seekBarPercent(
+  time: number,
+  duration: number,
+  exact = false,
+): number {
+  if (!(duration > 0) || !Number.isFinite(duration) || !Number.isFinite(time)) {
+    return 0;
+  }
+  const t = Math.min(Math.max(time, 0), duration);
+  if (exact || t >= duration) return (t / duration) * 100;
+  const quantum = Math.min(5, Math.max(0.25, duration / SEEK_BAR_NOMINAL_PX));
+  return ((Math.floor(t / quantum) * quantum) / duration) * 100;
+}

@@ -9,6 +9,7 @@ import type {
 } from "../../../types/media";
 import { BROWSERS_UPDATE_EVENT } from "../constants";
 import { browsersEqual } from "../lib/browsersEqual";
+import { isDormant, onWake } from "../../../shared/dormant";
 
 function browserAudioEqual(
   a: Record<string, AudioSessionInfoDto>,
@@ -69,10 +70,41 @@ export function useBrowsers() {
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
 
+    // While the dashboard is hidden behind the widget chip (see
+    // `shared/dormant.ts`) the newest payload is kept aside rather than
+    // rendered: the feed ticks several times a second while anything plays,
+    // and rendering it into a window nobody can see is pure waste. Only the
+    // main window is ever dormant; in every other window this is a no-op.
+    let pending: BrowsersUpdatePayload | null = null;
+
     void listen<BrowsersUpdatePayload>(BROWSERS_UPDATE_EVENT, (ev) => {
+      if (isDormant()) {
+        pending = ev.payload;
+        return;
+      }
+      pending = null;
       applyPayload(ev.payload, setBrowsers, setBrowserAudio, setBrowserProfiles);
     }).then((u) => {
       unlisten = u;
+    });
+
+    // Back on screen: show the newest state at once, then ask Rust for a
+    // fresh snapshot so nothing that happened in between can be missed.
+    const offWake = onWake(() => {
+      const latest = pending;
+      pending = null;
+      if (latest) {
+        applyPayload(latest, setBrowsers, setBrowserAudio, setBrowserProfiles);
+      }
+      // Not `refresh()`: that one empties the list when the read fails, which
+      // is right for a first load and wrong for a dashboard that already has
+      // good data on screen.
+      void invoke<BrowsersUpdatePayload>("get_browsers")
+        .then((payload) => {
+          if (isDormant()) return;
+          applyPayload(payload, setBrowsers, setBrowserAudio, setBrowserProfiles);
+        })
+        .catch(() => {});
     });
 
     void refresh();
@@ -89,6 +121,7 @@ export function useBrowsers() {
 
     return () => {
       void unlisten?.();
+      offWake();
       window.removeEventListener("focus", onFocus);
       if (focusDebounceRef.current !== null) {
         clearTimeout(focusDebounceRef.current);

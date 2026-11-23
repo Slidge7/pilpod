@@ -56,8 +56,9 @@ pub fn origin_allowed(origin: &str) -> bool {
     if origin.starts_with("chrome-extension://") {
         // Dev builds: an extension loaded unpacked gets a random ID that can
         // never match the pinned store ID, so accept any Chromium extension.
-        // Shipped (release) builds stay pinned.
-        if cfg!(debug_assertions) {
+        // The same applies to a release build made with the `dev-extension`
+        // feature (`npm run build:dev-ext`). Shipped release builds stay pinned.
+        if cfg!(any(debug_assertions, feature = "dev-extension")) {
             return true;
         }
         return ALLOWED_EXTENSION_ORIGINS.is_empty()
@@ -110,7 +111,7 @@ mod tests {
     /// A different Chromium extension is refused now that the ID is pinned.
     /// This is the one thing pinning actually buys.
     #[test]
-    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(debug_assertions, feature = "dev-extension")))]
     fn origin_rejects_other_chromium_extensions() {
         assert!(!origin_allowed("chrome-extension://abc"));
         assert!(!origin_allowed(

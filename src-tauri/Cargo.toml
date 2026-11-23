@@ -10,6 +10,13 @@ default-run = "pilpod"
 name = "pilpod_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
+[features]
+# Opt-in for a release .exe that still talks to an *unpacked* (developer-mode)
+# companion extension. Unpacked extensions get a random ID that never matches
+# the pinned Chrome Web Store ID, so a normal release build refuses them.
+# Build with: `npm run build:dev-ext`. Never ship this build to users.
+dev-extension = []
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

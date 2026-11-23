@@ -136,8 +136,10 @@
   line-height: 1.5;
   white-space: nowrap;
   color: #fff;
-  background: rgb(0 0 0 / 0.6);
-  backdrop-filter: blur(4px);
+  /* Plain tint, no backdrop blur: there is one of these on every tab card,
+     and each blur is its own off-screen surface (invisible on the coloured
+     variants, which are opaque anyway). */
+  background: rgb(0 0 0 / 0.68);
 }
 
 .sky-pill--playing {
@@ -177,7 +179,9 @@
   height: 100%;
   border-radius: 1px;
   background: currentColor;
-  animation: sky-eq 900ms ease-in-out infinite;
+  /* Stepped for the same reason as `.sky-live__dot`: a few frames a second
+     instead of sixty, on every playing card at once. */
+  animation: sky-eq 900ms steps(3, jump-none) infinite;
 }
 
 .sky-eq > i:nth-child(2) {

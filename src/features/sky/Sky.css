@@ -167,7 +167,9 @@ html.dark .sky-shell {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  animation: sky-pulse 2s ease-in-out infinite;
+  /* Stepped, not eased: an eased infinite animation makes this whole window
+     produce a frame every 16 ms for as long as it is open. */
+  animation: sky-pulse 2s steps(3, jump-none) infinite;
 }
 
 .sky-live--idle {

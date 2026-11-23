@@ -226,7 +226,9 @@
   height: 6px;
   border-radius: 50%;
   background: var(--pilpod-accent-blue);
-  animation: pilpod-player-pulse 2s ease-in-out infinite;
+  /* Stepped: this dot lives for the whole playlist session, and an eased
+     infinite animation costs a frame every 16 ms the entire time. */
+  animation: pilpod-player-pulse 2s steps(3, jump-none) infinite;
 }
 
 @keyframes pilpod-player-pulse {

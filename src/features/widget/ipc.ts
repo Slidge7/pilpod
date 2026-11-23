@@ -37,7 +37,38 @@ export const widgetApi = {
   /** Send the dashboard away again, leaving the chip in its place. */
   hideMain: () => invoke<void>("widget_hide_main"),
   relayout: () => invoke<void>("widget_relayout"),
+  /**
+   * Proof of life. A chip whose page stops checking in has lost its renderer
+   * (an invisible window, since it is transparent); Rust then rebuilds it.
+   */
+  heartbeat: () => invoke<void>("widget_heartbeat"),
 };
+
+/** How often the widget page checks in. Rust allows ~15 missed beats. */
+const HEARTBEAT_MS = 10_000;
+
+/**
+ * Keep telling Rust this page is alive. Also beats the moment the chip comes
+ * back on screen, so a freshly shown chip never looks stale while its timers
+ * are still waking up from background throttling.
+ */
+export function startHeartbeat(): () => void {
+  const beat = () => {
+    void widgetApi.heartbeat().catch(() => {
+      /* not running under Tauri (plain browser dev) */
+    });
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === "visible") beat();
+  };
+  beat();
+  const timer = window.setInterval(beat, HEARTBEAT_MS);
+  document.addEventListener("visibilitychange", onVisibility);
+  return () => {
+    window.clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisibility);
+  };
+}
 
 /**
  * Subscribe to widget state and fetch the current value once.

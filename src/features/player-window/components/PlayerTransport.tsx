@@ -11,7 +11,7 @@ import {
   IconVolumeMuted,
 } from "../../../shared/ui/icons";
 import { volFillTone } from "../../../shared/ui/volumeScale";
-import { formatDuration } from "../../media-dashboard/lib/browserMedia";
+import { formatDuration, seekBarPercent } from "../../media-dashboard/lib/browserMedia";
 // The seek bar and volume slider are the media tab's, class for class — see
 // the overrides in PlayerWindow.css, which only re-place them in the flow.
 import "../../media-dashboard/components/MediaItemCard.css";
@@ -50,7 +50,8 @@ export function PlayerTransport({
 
   const duration = media.duration > 0 ? media.duration : 0;
   const shown = seekPreview ?? position;
-  const progress = duration > 0 ? Math.min(100, (shown / duration) * 100) : 0;
+  // Snapped to ~1px steps unless the user is scrubbing — see `seekBarPercent`.
+  const progress = seekBarPercent(shown, duration, isSeeking || seekPreview != null);
   const seekActive = duration > 0;
 
   const timeAt = useCallback(

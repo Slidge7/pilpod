@@ -10,6 +10,8 @@
 //! | [`store`] | atomic JSON persistence, the swap seam for storage |
 //! | [`state`] | in-memory source of truth, debounced saves, broadcast |
 //! | [`window`] | the OS window: create, place, tear down |
+//! | [`health`] | pure "what is wrong with the chip, what fixes it" |
+//! | [`watchdog`] | notices the chip went missing and repairs it |
 //! | [`commands`] | the IPC surface |
 //!
 //! The layering runs strictly downward — `commands` → `window` → `geometry`,
@@ -50,10 +52,12 @@
 
 pub mod commands;
 mod geometry;
+mod health;
 // Public because `commands` and `state` name these types in their signatures.
 pub mod model;
 pub mod state;
 mod store;
+mod watchdog;
 mod window;
 
 pub use state::WidgetStore;
@@ -116,6 +120,12 @@ pub fn restore(app: &AppHandle) {
     if let Err(e) = window::sync(app) {
         log::warn!("[widget] restore failed: {e}");
     }
+}
+
+/// Start watching the chip so it comes back by itself when something outside
+/// PilPod takes it away. See [`watchdog`]. Called once the app is `Ready`.
+pub fn start_watchdog(app: &AppHandle) {
+    watchdog::start(app);
 }
 
 /// Flush any debounced settings change before the process exits.

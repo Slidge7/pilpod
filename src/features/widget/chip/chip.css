@@ -378,7 +378,10 @@ body {
   margin: -130% 0 0 -130%;
   display: block;
   transform-origin: 50% 50%;
-  animation: pilpod-holo-drift 19s linear infinite;
+  /* Ten steps a second rather than every frame: the drift is slow enough
+     (a turn takes 19–43 s) that it reads the same, and the chip is on screen
+     all day. Step counts below are duration × 10. */
+  animation: pilpod-holo-drift 19s steps(190) infinite;
   will-change: transform;
 }
 
@@ -391,6 +394,7 @@ body {
     rgb(96 165 250 / 0.95)
   );
   animation-duration: 19s;
+  animation-timing-function: steps(190);
 }
 
 /* Reverse direction so the two never lock into a single visual beat. */
@@ -403,6 +407,7 @@ body {
     rgb(52 211 153 / 0.55)
   );
   animation-duration: 31s;
+  animation-timing-function: steps(310);
   animation-direction: reverse;
 }
 
@@ -417,6 +422,7 @@ body {
     rgb(253 224 71 / 0.35)
   );
   animation-duration: 43s;
+  animation-timing-function: steps(430);
 }
 
 @keyframes pilpod-holo-drift {

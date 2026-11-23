@@ -89,6 +89,7 @@ macro_rules! pilpod_invoke_handler {
             crate::widget::commands::widget_open_main,
             crate::widget::commands::widget_hide_main,
             crate::widget::commands::widget_relayout,
+            crate::widget::commands::widget_heartbeat,
             // PilPod Sky only opens its window; everything it shows is broadcast.
             crate::sky::open_sky_window,
             setup_cmds::extension_setup_overview,

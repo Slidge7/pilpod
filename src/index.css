@@ -424,3 +424,12 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* Dashboard hidden behind the widget chip (set by `shared/dormant.ts`):
+   nothing may animate into a window that is not on screen. Paused, not
+   removed, so every animation carries on from where it was on return. */
+html[data-pilpod-dormant] *,
+html[data-pilpod-dormant] *::before,
+html[data-pilpod-dormant] *::after {
+  animation-play-state: paused !important;
+}

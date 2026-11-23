@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { isDormant } from "../../../shared/dormant";
 import type { AppearanceMode } from "../../../theme/appearance";
 import {
   useWallpaperSettings,
@@ -134,7 +135,13 @@ export function useWallpaper(appearance: AppearanceMode): WallpaperController {
 
   useEffect(() => {
     if (!canAuto) return;
-    const timer = window.setInterval(() => advanceRef.current(), ms);
+    // Skipped while the dashboard is hidden behind the widget chip: each
+    // switch decodes a new image and re-blurs two window-sized textures, for
+    // a wallpaper nobody is looking at. The rotation resumes on the next tick
+    // after the dashboard is back.
+    const timer = window.setInterval(() => {
+      if (!isDormant()) advanceRef.current();
+    }, ms);
     return () => window.clearInterval(timer);
   }, [canAuto, ms]);
 

@@ -123,6 +123,20 @@ pub fn clamp_into(area: Rect, win_x: i32, win_y: i32, win_w: i32, win_h: i32) ->
     (x, y)
 }
 
+/// Can the user see any of this window?
+///
+/// True when it overlaps at least one work area. An empty list means the
+/// monitors could not be read (it happens for a moment during a display
+/// change), and "unknown" must not be treated as "off screen".
+pub fn is_reachable(areas: &[Rect], win: Rect) -> bool {
+    if areas.is_empty() {
+        return true;
+    }
+    areas.iter().any(|a| {
+        win.x < a.right() && win.right() > a.x && win.y < a.bottom() && win.bottom() > a.y
+    })
+}
+
 /// Pick the work area a window belongs to.
 ///
 /// Preference order: the area whose rectangle contains the window's centre,
@@ -157,6 +171,16 @@ mod tests {
         w: 1920,
         h: 1040,
     };
+
+    #[test]
+    fn reachability_needs_real_overlap() {
+        let chip = |x, y| Rect { x, y, w: 40, h: 40 };
+        assert!(is_reachable(&[AREA], chip(1880, 1000)));
+        assert!(is_reachable(&[AREA], chip(1900, 1020)), "partly on screen still counts");
+        assert!(!is_reachable(&[AREA], chip(1920, 0)), "touching an edge is not overlap");
+        assert!(!is_reachable(&[AREA], chip(-500, -500)));
+        assert!(is_reachable(&[], chip(-500, -500)), "unknown monitors are not off screen");
+    }
 
     #[test]
     fn corners_are_flush_with_the_work_area() {

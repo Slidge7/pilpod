@@ -40,7 +40,37 @@ use super::security::{action_from_str, origin_allowed, token_ok};
 use super::{BROWSER_WS_PATH, BROWSER_WS_PORT};
 
 /// Minimum interval between UI emits caused by high-frequency `prog` frames.
-const PROG_EMIT_THROTTLE: Duration = Duration::from_millis(100);
+///
+/// Every emit rebuilds the whole browsers payload (every browser, every tab,
+/// plus a WASAPI session enumeration) and hands it to each open window, which
+/// parses and re-renders it. At the old 100 ms that was ten times a second for
+/// a seek bar that moves about a pixel a second. 200 ms halves the churn and
+/// still lets a 4 Hz `timeupdate` stream through untouched; a play/pause flip
+/// bypasses it entirely (see the `Prog` arm), so controls never feel late.
+const PROG_EMIT_THROTTLE: Duration = Duration::from_millis(200);
+
+/// How often `prog` frames are shown to the playlist player.
+///
+/// Deliberately *not* tied to [`PROG_EMIT_THROTTLE`]: track-end detection and
+/// player-tab adoption were tuned against this cadence, and calming the UI
+/// must not make a playlist slower to notice that its track finished.
+const PROG_OBSERVE_INTERVAL: Duration = Duration::from_millis(100);
+
+/// Fold one `prog` frame into a tab's media. Returns `true` when the frame
+/// flipped the playback state — the one change in a `prog` frame the user is
+/// waiting on, so the caller emits it without waiting for the throttle.
+fn apply_prog(media: &mut TabMedia, ct: f64, st: u8, d: Option<f64>) -> bool {
+    let next = if st == 1 { "playing" } else { "paused" };
+    let flipped = media.playback_state != next;
+    media.current_time = ct;
+    if flipped {
+        media.playback_state = next.into();
+    }
+    if let Some(dur) = d {
+        media.duration = dur;
+    }
+    flipped
+}
 
 fn is_loopback(addr: SocketAddr) -> bool {
     addr.ip().is_loopback()
@@ -97,6 +127,8 @@ struct Session {
     tabs: Vec<BrowserTab>,
     last_rev: u64,
     last_prog_emit: Instant,
+    /// Last time a `prog` frame was shown to the playlist player.
+    last_prog_observe: Instant,
     /// Tab ids we've asked the extension to stream live `prog` frames for.
     subscribed: std::collections::HashSet<i64>,
 }
@@ -110,6 +142,7 @@ impl Session {
             tabs: Vec::new(),
             last_rev: 0,
             last_prog_emit: Instant::now() - PROG_EMIT_THROTTLE,
+            last_prog_observe: Instant::now() - PROG_OBSERVE_INTERVAL,
             subscribed: std::collections::HashSet::new(),
         }
     }
@@ -356,20 +389,29 @@ fn handle_client_msg(
         }
 
         ClientMsg::Prog { id, ct, st, d } => {
+            let mut flipped = false;
             if let Some(tab) = session.tabs.iter_mut().find(|t| t.tab_id == id) {
                 if let Some(media) = tab.media.as_mut() {
-                    media.current_time = ct;
-                    media.playback_state =
-                        if st == 1 { "playing".into() } else { "paused".into() };
-                    if let Some(dur) = d {
-                        media.duration = dur;
-                    }
+                    flipped = apply_prog(media, ct, st, d);
                 }
             }
-            // Throttle UI churn from high-frequency progress.
-            if session.last_prog_emit.elapsed() >= PROG_EMIT_THROTTLE {
-                session.last_prog_emit = Instant::now();
+
+            // Two clocks. The UI is throttled harder than the playlist player,
+            // which keeps the cadence it always had; a play/pause flip skips
+            // both, so neither ever lags a state change.
+            let emit_due = flipped || session.last_prog_emit.elapsed() >= PROG_EMIT_THROTTLE;
+            let observe_due =
+                emit_due || session.last_prog_observe.elapsed() >= PROG_OBSERVE_INTERVAL;
+
+            if emit_due {
+                let now = Instant::now();
+                session.last_prog_emit = now;
+                session.last_prog_observe = now;
+                // Observes the playlist player itself, then ingests + emits.
                 ingest_and_push(session, ctx, out_tx, true);
+            } else if observe_due {
+                session.last_prog_observe = Instant::now();
+                observe_playlist(session, ctx);
             }
             ControlFlow::Continue(())
         }
@@ -396,6 +438,13 @@ fn handle_client_msg(
     }
 }
 
+/// Let the playlist player observe the merged tab set (track-end detection,
+/// player-tab adoption/loss). Cheap no-op when no playlist session is active.
+fn observe_playlist(session: &Session, ctx: &Arc<BridgeContext>) {
+    let Some(id) = session.browser_id.as_deref() else { return };
+    crate::playlist_player::observe_tabs(&ctx.app, id, &session.tabs, &ctx.ws_connections);
+}
+
 /// Fold the merged tab set into the shared slot map and push any queued commands.
 fn ingest_and_push(
     session: &Session,
@@ -405,9 +454,7 @@ fn ingest_and_push(
 ) {
     let Some(id) = session.browser_id.clone() else { return };
 
-    // Let the playlist player observe the merged tab set (track-end detection,
-    // player-tab adoption/loss). Cheap no-op when no playlist session is active.
-    crate::playlist_player::observe_tabs(&ctx.app, &id, &session.tabs, &ctx.ws_connections);
+    observe_playlist(session, ctx);
 
     let result = apply_ingest(
         BridgeIngest {
@@ -548,5 +595,59 @@ pub async fn run_ws_server(ctx: Arc<BridgeContext>, ws_connections: WsConnection
         let ctx = Arc::clone(&ctx);
         let ws_connections = Arc::clone(&ws_connections);
         tokio::spawn(handle_connection(stream, ctx, ws_connections));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn media(state: &str) -> TabMedia {
+        TabMedia {
+            playback_state: state.into(),
+            current_time: 10.0,
+            duration: 200.0,
+            ..TabMedia::default()
+        }
+    }
+
+    #[test]
+    fn prog_advances_position_without_reporting_a_flip() {
+        let mut m = media("playing");
+        assert!(!apply_prog(&mut m, 10.25, 1, None));
+        assert_eq!(m.current_time, 10.25);
+        assert_eq!(m.playback_state, "playing");
+        assert_eq!(m.duration, 200.0, "an absent duration keeps the known one");
+    }
+
+    #[test]
+    fn prog_reports_pause_and_resume_as_flips() {
+        let mut m = media("playing");
+        assert!(apply_prog(&mut m, 11.0, 0, None));
+        assert_eq!(m.playback_state, "paused");
+        assert!(!apply_prog(&mut m, 11.0, 0, None), "still paused is not a flip");
+        assert!(apply_prog(&mut m, 11.1, 1, None));
+        assert_eq!(m.playback_state, "playing");
+    }
+
+    #[test]
+    fn prog_maps_every_non_playing_state_to_paused() {
+        // `st` is binary on the wire; any other prior state collapses to the
+        // one the frame names, exactly as before the throttle split.
+        let mut m = media("none");
+        assert!(apply_prog(&mut m, 0.0, 0, None));
+        assert_eq!(m.playback_state, "paused");
+    }
+
+    #[test]
+    fn prog_takes_a_new_duration_when_one_is_sent() {
+        let mut m = media("playing");
+        apply_prog(&mut m, 12.0, 1, Some(321.5));
+        assert_eq!(m.duration, 321.5);
+    }
+
+    #[test]
+    fn the_playlist_player_is_never_observed_less_often_than_the_ui_is_fed() {
+        assert!(PROG_OBSERVE_INTERVAL <= PROG_EMIT_THROTTLE);
     }
 }

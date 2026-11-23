@@ -15,6 +15,7 @@ import {
   mediaArtist,
   formatDuration,
   faviconFromUrl,
+  seekBarPercent,
 } from "../lib/browserMedia";
 import {
   IconSeekBack10,
@@ -166,7 +167,13 @@ export function MediaItemCard({
   const duration = tab.media?.duration ?? 0;
   const currentTime = tab.media?.currentTime ?? 0;
   const displayTime = seekPreview ?? skipPreview ?? currentTime;
-  const displayProgress = duration > 0 ? (displayTime / duration) * 100 : 0;
+  // Snapped to ~1px steps unless the user is driving the bar — see
+  // `seekBarPercent`. Labels and skip maths below stay on the exact time.
+  const displayProgress = seekBarPercent(
+    displayTime,
+    duration,
+    isSeeking || seekPreview != null || skipPreview != null,
+  );
   const durationLabel = duration > 0 ? formatDuration(duration) : null;
   const currentTimeLabel = duration > 0 ? formatDuration(displayTime) : null;
 

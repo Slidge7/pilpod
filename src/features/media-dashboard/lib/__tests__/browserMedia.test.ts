@@ -4,6 +4,7 @@ import {
   tabHasMediaControls,
   tabIsLinkIdentifiedMedia,
   collectActiveMediaTabs,
+  seekBarPercent,
 } from "../browserMedia";
 import type { BrowserTab } from "../../../../types/media";
 
@@ -188,5 +189,56 @@ describe("collectActiveMediaTabs", () => {
       },
     ]);
     expect(matches.map((m) => m.tab.tabId)).toEqual([11, 10]);
+  });
+});
+
+describe("seekBarPercent", () => {
+  it("is 0 without a usable duration or time", () => {
+    expect(seekBarPercent(10, 0)).toBe(0);
+    expect(seekBarPercent(10, -5)).toBe(0);
+    expect(seekBarPercent(10, NaN)).toBe(0);
+    expect(seekBarPercent(10, Infinity)).toBe(0);
+    expect(seekBarPercent(NaN, 100)).toBe(0);
+  });
+
+  it("returns the raw ratio when exact", () => {
+    expect(seekBarPercent(10.3, 200, true)).toBeCloseTo(5.15, 10);
+    expect(seekBarPercent(0.1, 30, true)).toBeCloseTo((0.1 / 30) * 100, 10);
+  });
+
+  it("clamps to 0–100 and reaches 100 at the end", () => {
+    expect(seekBarPercent(-4, 200)).toBe(0);
+    expect(seekBarPercent(200, 200)).toBe(100);
+    expect(seekBarPercent(250, 200)).toBe(100);
+    expect(seekBarPercent(250, 200, true)).toBe(100);
+  });
+
+  it("holds still within one step and moves across steps", () => {
+    // 200 s over ~320 px → one step is 0.625 s.
+    expect(seekBarPercent(10.0, 200)).toBe(seekBarPercent(10.3, 200));
+    expect(seekBarPercent(11.0, 200)).toBeGreaterThan(seekBarPercent(10.0, 200));
+  });
+
+  it("uses a 0.25 s step for short clips and a 5 s step for long videos", () => {
+    expect(seekBarPercent(1.2, 30)).toBeCloseTo((1.0 / 30) * 100, 10);
+    expect(seekBarPercent(1.26, 30)).toBeCloseTo((1.25 / 30) * 100, 10);
+    const long = 3 * 3600;
+    expect(seekBarPercent(104.9, long)).toBeCloseTo((100 / long) * 100, 10);
+    expect(seekBarPercent(105, long)).toBeCloseTo((105 / long) * 100, 10);
+  });
+
+  it("never lags the exact position by more than one step, and never leads it", () => {
+    for (const duration of [12, 30, 200, 1800, 10800]) {
+      const step = Math.min(5, Math.max(0.25, duration / 320));
+      let prev = -1;
+      for (let t = 0; t <= duration; t += duration / 997) {
+        const snapped = seekBarPercent(t, duration);
+        const exact = seekBarPercent(t, duration, true);
+        expect(snapped).toBeGreaterThanOrEqual(prev);
+        expect(snapped).toBeLessThanOrEqual(exact + 1e-9);
+        expect(exact - snapped).toBeLessThanOrEqual((step / duration) * 100 + 1e-9);
+        prev = snapped;
+      }
+    }
   });
 });

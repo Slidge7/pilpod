@@ -700,7 +700,11 @@
   background: var(--pilpod-glass-progress-fill);
   border-radius: 0 0 0 13px;
   pointer-events: none;
-  transition: width 0.25s ease;
+  /* No `transition: width` here, on purpose. The width is rewritten by every
+     position report (several a second), so a transition never finished: it was
+     a permanent layout animation, repainting the card on every frame for as
+     long as anything played — in the dashboard, the playlist card and the
+     player window alike. The fill now moves in ~1px steps (`seekBarPercent`). */
 }
 
 .pilpod-media-item__seek-fill--playing {
