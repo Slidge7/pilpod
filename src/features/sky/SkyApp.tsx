@@ -47,13 +47,15 @@ export function SkyApp() {
 
 function Shell() {
   useSectionShortcuts();
+  const { route } = useNavigation();
+  const inSpace = route.section === "space";
   return (
-    <div className="sky-shell">
+    <div className={`sky-shell${inSpace ? " sky-shell--space" : ""}`}>
       <PopoverLayerProvider>
-        <SkyHeader />
+        {!inSpace && <SkyHeader />}
         <ErrorBanner />
         <div className="sky-body">
-          <Sidebar />
+          {!inSpace && <Sidebar />}
           <SectionHost />
         </div>
       </PopoverLayerProvider>

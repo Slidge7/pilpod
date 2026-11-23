@@ -23,6 +23,7 @@ export function Sidebar() {
     bookmarks: vault.bookmarks.length,
     playlists: vault.playlists.length,
     settings: null,
+    space: stats.tabs,
   };
 
   return (

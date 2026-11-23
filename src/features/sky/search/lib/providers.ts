@@ -365,6 +365,7 @@ export function historyHits(
 export type CommandSpec = { id: CommandId; label: string; keywords: string; glyph: string };
 
 export const COMMANDS: readonly CommandSpec[] = [
+  { id: "go:space", label: "Go to PilPod Space", keywords: "space towns map browsers tabs playlists 3d", glyph: "◇" },
   { id: "go:live", label: "Go to Live", keywords: "tabs browsers windows overview now playing", glyph: "◉" },
   { id: "go:history", label: "Go to History", keywords: "visited pages played media recent", glyph: "↺" },
   { id: "go:bookmarks", label: "Go to Bookmarks", keywords: "saved vault collections", glyph: "★" },

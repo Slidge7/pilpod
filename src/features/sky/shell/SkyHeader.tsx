@@ -9,6 +9,7 @@ import {
 import { errorText, syncBrowsers } from "../data/commands";
 import { useLiveBrowsers } from "../data/SkyData";
 import { UniversalSearch } from "../search/components/UniversalSearch";
+import { useNavigation } from "../navigation/Navigation";
 import { useWindowChrome } from "./useWindowChrome";
 
 /**
@@ -18,6 +19,8 @@ import { useWindowChrome } from "./useWindowChrome";
  */
 export function SkyHeader() {
   const chrome = useWindowChrome();
+  const { route, navigate } = useNavigation();
+  const inSpace = route.section === "space";
   const { stats, controls } = useLiveBrowsers();
   const [syncing, setSyncing] = useState(false);
 
@@ -36,7 +39,7 @@ export function SkyHeader() {
           <IconSky />
         </span>
         <h1 className="sky-brand__title" data-tauri-drag-region>
-          PilPod Sky
+          {inSpace ? "PilPod Space" : "PilPod Sky"}
         </h1>
         <span
           className={`sky-live${stats.connected === 0 ? " sky-live--idle" : ""}`}
@@ -54,6 +57,9 @@ export function SkyHeader() {
       <UniversalSearch />
 
       <div className="sky-header__actions">
+        <button type="button" className="sky-btn sky-btn--quiet" onClick={() => navigate(inSpace ? "live" : "space")} title={inSpace ? "Switch to Sky's live cards" : "Switch to PilPod Space"}>
+          <IconSky />{inSpace ? "Sky view" : "Space view"}
+        </button>
         <button
           type="button"
           className={`sky-btn sky-btn--quiet${syncing ? " is-busy" : ""}`}
