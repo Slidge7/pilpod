@@ -179,11 +179,41 @@ function drawTacticalGrid(
     ? roomBounds.maxZ
     : Math.ceil((Math.max(bounds.maxZ, cam.current.z + cam.current.distance) + pad) / spacing) * spacing;
 
+  const isCircular = Boolean(roomBounds && (roomBounds.shape === "cylinder" || roomBounds.shape === "dome"));
+  const cx = roomBounds?.cx ?? 0;
+  const cz = roomBounds?.cz ?? 0;
+  const radius = roomBounds?.radius ?? 0;
+  const radiusSq = radius * radius;
+
   const drawSegment = (a: Point, b: Point) => {
     const pts = cam.polygon([a, b]);
     if (pts.length < 2) return;
     ctx.moveTo(pts[0].x, pts[0].y);
     ctx.lineTo(pts[1].x, pts[1].y);
+  };
+
+  const drawGridX = (x: number, y: number) => {
+    if (isCircular) {
+      const dx = x - cx;
+      const rem = radiusSq - dx * dx;
+      if (rem <= 0) return;
+      const halfChord = Math.sqrt(rem);
+      drawSegment({ x, y, z: cz - halfChord }, { x, y, z: cz + halfChord });
+      return;
+    }
+    drawSegment({ x, y, z: minZ }, { x, y, z: maxZ });
+  };
+
+  const drawGridZ = (z: number, y: number) => {
+    if (isCircular) {
+      const dz = z - cz;
+      const rem = radiusSq - dz * dz;
+      if (rem <= 0) return;
+      const halfChord = Math.sqrt(rem);
+      drawSegment({ x: cx - halfChord, y, z }, { x: cx + halfChord, y, z });
+      return;
+    }
+    drawSegment({ x: minX, y, z }, { x: maxX, y, z });
   };
 
   // Clamp line count to stay silky 60fps on massive worlds.
@@ -198,10 +228,10 @@ function drawTacticalGrid(
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let x = startX; x <= maxX; x += stepX) {
-    drawSegment({ x, y: -ISLAND_THICKNESS - 2, z: minZ }, { x, y: -ISLAND_THICKNESS - 2, z: maxZ });
+    drawGridX(x, -ISLAND_THICKNESS - 2);
   }
   for (let z = startZ; z <= maxZ; z += stepZ) {
-    drawSegment({ x: minX, y: -ISLAND_THICKNESS - 2, z }, { x: maxX, y: -ISLAND_THICKNESS - 2, z });
+    drawGridZ(z, -ISLAND_THICKNESS - 2);
   }
   ctx.stroke();
 
@@ -212,24 +242,36 @@ function drawTacticalGrid(
   const majorX = stepX * 4;
   const majorZ = stepZ * 4;
   for (let x = Math.ceil(minX / majorX) * majorX; x <= maxX; x += majorX) {
-    drawSegment({ x, y: -ISLAND_THICKNESS - 1, z: minZ }, { x, y: -ISLAND_THICKNESS - 1, z: maxZ });
+    drawGridX(x, -ISLAND_THICKNESS - 1);
   }
   for (let z = Math.ceil(minZ / majorZ) * majorZ; z <= maxZ; z += majorZ) {
-    drawSegment({ x: minX, y: -ISLAND_THICKNESS - 1, z }, { x: maxX, y: -ISLAND_THICKNESS - 1, z });
+    drawGridZ(z, -ISLAND_THICKNESS - 1);
   }
   ctx.stroke();
 
-  // Crisp floor-edge perimeter where the 4 wallpaper walls meet the floor.
+  // Crisp floor-edge perimeter where the walls / 360° cylinder / 360° dome meet the floor.
   if (roomBounds) {
     const edgeY = -ISLAND_THICKNESS - 2;
     ctx.globalAlpha = colors.dark ? 0.34 : 0.24;
     ctx.strokeStyle = colors.accent;
     ctx.lineWidth = 1.5;
     ctx.beginPath();
-    drawSegment({ x: minX, y: edgeY, z: minZ }, { x: maxX, y: edgeY, z: minZ });
-    drawSegment({ x: maxX, y: edgeY, z: minZ }, { x: maxX, y: edgeY, z: maxZ });
-    drawSegment({ x: maxX, y: edgeY, z: maxZ }, { x: minX, y: edgeY, z: maxZ });
-    drawSegment({ x: minX, y: edgeY, z: maxZ }, { x: minX, y: edgeY, z: minZ });
+    if (isCircular) {
+      const segments = 96;
+      for (let i = 0; i < segments; i++) {
+        const a0 = (i / segments) * Math.PI * 2;
+        const a1 = ((i + 1) / segments) * Math.PI * 2;
+        drawSegment(
+          { x: cx + Math.cos(a0) * radius, y: edgeY, z: cz + Math.sin(a0) * radius },
+          { x: cx + Math.cos(a1) * radius, y: edgeY, z: cz + Math.sin(a1) * radius },
+        );
+      }
+    } else {
+      drawSegment({ x: minX, y: edgeY, z: minZ }, { x: maxX, y: edgeY, z: minZ });
+      drawSegment({ x: maxX, y: edgeY, z: minZ }, { x: maxX, y: edgeY, z: maxZ });
+      drawSegment({ x: maxX, y: edgeY, z: maxZ }, { x: minX, y: edgeY, z: maxZ });
+      drawSegment({ x: minX, y: edgeY, z: maxZ }, { x: minX, y: edgeY, z: minZ });
+    }
     ctx.stroke();
   }
   ctx.restore();

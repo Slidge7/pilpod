@@ -1015,7 +1015,7 @@ html.dark .sky-space-dock__btn.is-active {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: 282px;
+  width: 304px;
   max-width: calc(100% - 28px);
   padding: 12px 13px;
   color: var(--pilpod-text);
@@ -1067,12 +1067,32 @@ html.dark .sky-space-dock__btn.is-active {
   color: var(--sky-accent);
 }
 
+.sky-space-walls-panel__shapes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.sky-space-walls-panel__shapes .sky-btn {
+  justify-content: center;
+  padding: 5px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.sky-space-walls-panel__shapes .sky-btn.is-active {
+  border-color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+}
+
 .sky-space-walls-panel__sub {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: -4px;
+  margin-top: -2px;
 }
 
 .sky-space-walls-panel__name {
@@ -1089,6 +1109,7 @@ html.dark .sky-space-dock__btn.is-active {
   flex: none;
   color: var(--pilpod-text-muted);
   font-size: 10px;
+  font-variant-numeric: tabular-nums;
 }
 
 .sky-space-walls-panel__section {
@@ -1103,6 +1124,61 @@ html.dark .sky-space-dock__btn.is-active {
   font-weight: 600;
   letter-spacing: 0.03em;
   text-transform: uppercase;
+}
+
+.sky-space-walls-panel__dome-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  max-height: 152px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sky-space-walls-panel__dome-item {
+  justify-content: flex-start;
+  padding: 5px 8px;
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sky-space-walls-panel__dome-item.is-active {
+  border-color: var(--sky-accent);
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-weight: 600;
+}
+
+.sky-space-walls-panel__sliders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sky-space-walls-panel__slider {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sky-space-walls-panel__slider-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--pilpod-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-space-walls-panel__slider input[type="range"] {
+  width: 100%;
+  height: 4px;
+  margin: 2px 0;
+  accent-color: var(--sky-accent);
+  cursor: pointer;
 }
 
 .sky-space-walls-panel__fits {
@@ -1141,6 +1217,11 @@ html.dark .sky-space-dock__btn.is-active {
 .sky-space-walls-panel__nav .sky-btn svg {
   width: 12px;
   height: 12px;
+}
+
+.sky-space-walls-panel__custom {
+  margin-left: auto;
+  white-space: nowrap;
 }
 
 .sky-space-walls-panel__manage {

@@ -33,6 +33,7 @@
     "resources": [
       "wallpapers/light/*",
       "wallpapers/dark/*",
+      "wallpapers/360/*",
       "icons/browsers/*"
     ],
     "icon": [

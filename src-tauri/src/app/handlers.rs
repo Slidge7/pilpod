@@ -107,6 +107,8 @@ macro_rules! pilpod_invoke_handler {
             setup_cmds::extension_install_stop_auto,
             crate::wallpaper::list_wallpapers,
             crate::wallpaper::read_wallpaper,
+            crate::wallpaper::list_wallpapers_360,
+            crate::wallpaper::read_wallpaper_360,
             crate::wallpaper::list_folder_images,
             crate::wallpaper::read_image_file,
             // Vault is platform-neutral — real commands everywhere.

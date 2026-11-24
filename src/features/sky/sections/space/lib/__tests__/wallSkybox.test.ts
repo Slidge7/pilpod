@@ -1,11 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { SpaceCamera } from "../camera";
-import { resolveSpaceWallNames } from "../../hooks/useSpaceWallpapers";
+import {
+  resolveSpaceDomeTarget,
+  resolveSpaceWallNames,
+  stepSpaceDomeName,
+} from "../../hooks/useSpaceWallpapers";
 import {
   SPACE_FLOOR_Y,
   computeSpaceRoomBounds,
+  intersectSpaceCylinder,
   intersectSpaceWalls,
   mapWallUv,
+  sampleSpaceDome,
 } from "../wallSkybox";
 
 describe("Space 4-wall wallpaper assignment", () => {
@@ -36,6 +42,56 @@ describe("Space 4-wall wallpaper assignment", () => {
   });
 });
 
+describe("Space 360° dome wallpaper selection", () => {
+  const domes = ["01-night-city.jpg", "02-starry-cosmos.jpg", "03-sunset-ocean.jpg"];
+
+  it("selects bundled or custom 360° environments and returns null when disabled or non-dome", () => {
+    // Defaults to first bundled 360° panorama when stored selection is absent or missing.
+    expect(resolveSpaceDomeTarget(true, "dome", domes, null, null, false)).toEqual({
+      source: "bundled",
+      key: "dome:bundled:01-night-city.jpg",
+      value: "01-night-city.jpg",
+      label: "Night city",
+    });
+    expect(resolveSpaceDomeTarget(true, "dome", domes, "missing.jpg", null, false)?.value).toBe(
+      "01-night-city.jpg",
+    );
+
+    // Respects valid bundled selection.
+    expect(resolveSpaceDomeTarget(true, "dome", domes, "02-starry-cosmos.jpg", null, false)).toEqual({
+      source: "bundled",
+      key: "dome:bundled:02-starry-cosmos.jpg",
+      value: "02-starry-cosmos.jpg",
+      label: "Starry cosmos",
+    });
+
+    // Uses custom disk image when active.
+    expect(
+      resolveSpaceDomeTarget(true, "dome", domes, "01-night-city.jpg", "C:\\Panos\\aurora_360.jpg", true),
+    ).toEqual({
+      source: "custom",
+      key: "dome:custom:C:\\Panos\\aurora_360.jpg",
+      value: "C:\\Panos\\aurora_360.jpg",
+      label: "Aurora 360",
+    });
+
+    // Returns null when disabled, in box/cylinder mode, or when no assets exist.
+    expect(resolveSpaceDomeTarget(false, "dome", domes, "01-night-city.jpg", null, false)).toBeNull();
+    expect(resolveSpaceDomeTarget(true, "box", domes, "01-night-city.jpg", null, false)).toBeNull();
+    expect(resolveSpaceDomeTarget(true, "cylinder", domes, "01-night-city.jpg", null, false)).toBeNull();
+    expect(resolveSpaceDomeTarget(true, "dome", [], null, null, false)).toBeNull();
+  });
+
+  it("steps cleanly forward and backward through bundled 360° panoramas with wraparound", () => {
+    expect(stepSpaceDomeName(domes, "01-night-city.jpg", 1)).toBe("02-starry-cosmos.jpg");
+    expect(stepSpaceDomeName(domes, "03-sunset-ocean.jpg", 1)).toBe("01-night-city.jpg");
+    expect(stepSpaceDomeName(domes, "01-night-city.jpg", -1)).toBe("03-sunset-ocean.jpg");
+    expect(stepSpaceDomeName(domes, null, 1)).toBe("01-night-city.jpg");
+    expect(stepSpaceDomeName(domes, null, -1)).toBe("03-sunset-ocean.jpg");
+    expect(stepSpaceDomeName([], null, 1)).toBeNull();
+  });
+});
+
 describe("Space 3D walls above floor edge", () => {
   const worldBounds = { minX: -160, maxX: 4800, minZ: -160, maxZ: 2400 };
 
@@ -45,7 +101,7 @@ describe("Space 3D walls above floor edge", () => {
       { x: 50000, y: 12000, z: -40000 },
       { x: -30000, y: 800, z: 25000 },
     ]) {
-      const room = computeSpaceRoomBounds(worldBounds, pos, 4000);
+      const room = computeSpaceRoomBounds(worldBounds, pos, 4000, "box");
       expect(room.floorY).toBe(SPACE_FLOOR_Y);
       expect(room.minX).toBeLessThan(worldBounds.minX);
       expect(room.maxX).toBeGreaterThan(worldBounds.maxX);
@@ -58,9 +114,32 @@ describe("Space 3D walls above floor edge", () => {
     }
   });
 
-  it("never paints the floor — rays hitting the floor before a wall return null", () => {
+  it("keeps circular dome & cylinder floor perimeters enclosing all world corners and camera", () => {
+    const corners = [
+      { x: worldBounds.minX, z: worldBounds.minZ },
+      { x: worldBounds.maxX, z: worldBounds.minZ },
+      { x: worldBounds.maxX, z: worldBounds.maxZ },
+      { x: worldBounds.minX, z: worldBounds.maxZ },
+    ];
+    for (const shape of ["dome", "cylinder"] as const) {
+      for (const pos of [
+        { x: 2320, y: 1200, z: 3000 },
+        { x: 42000, y: 9000, z: -28000 },
+      ]) {
+        const room = computeSpaceRoomBounds(worldBounds, pos, 4000, shape);
+        expect(room.shape).toBe(shape);
+        expect(room.floorY).toBe(SPACE_FLOOR_Y);
+        for (const corner of corners) {
+          expect(Math.hypot(corner.x - room.cx, corner.z - room.cz)).toBeLessThan(room.radius);
+        }
+        expect(Math.hypot(pos.x - room.cx, pos.z - room.cz)).toBeLessThan(room.radius);
+      }
+    }
+  });
+
+  it("never paints the floor — rays hitting the floor before a wall return null (box)", () => {
     const camPos = { x: 2320, y: 1500, z: 1120 };
-    const room = computeSpaceRoomBounds(worldBounds, camPos, 2400);
+    const room = computeSpaceRoomBounds(worldBounds, camPos, 2400, "box");
 
     // Straight down hits the floor.
     expect(intersectSpaceWalls(camPos, { x: 0, y: -1, z: 0 }, room)).toBeNull();
@@ -93,6 +172,90 @@ describe("Space 3D walls above floor edge", () => {
     const leftHit = intersectSpaceWalls(camPos, { x: f.x - r.x * 0.2, y: 0, z: f.z - r.z * 0.2 }, room)!;
     const rightHit = intersectSpaceWalls(camPos, { x: f.x + r.x * 0.2, y: 0, z: f.z + r.z * 0.2 }, room)!;
     expect(rightHit.u).toBeGreaterThan(leftHit.u);
+  });
+
+  it("wraps 4 wallpapers seamlessly around 90° arcs on the 360° cylinder while leaving the floor untouched", () => {
+    const camPos = { x: 2320, y: 1200, z: 1120 };
+    const room = computeSpaceRoomBounds(worldBounds, camPos, 2400, "cylinder");
+
+    // Floor exclusion invariant: downward rays hitting inside the circular floor return null.
+    expect(intersectSpaceCylinder(camPos, { x: 0, y: -1, z: 0 }, room)).toBeNull();
+    expect(intersectSpaceCylinder(camPos, { x: 0, y: -0.92, z: -0.39 }, room)).toBeNull();
+
+    // Cardinal horizontal rays hit exact radius on North(0), East(1), South(2), West(3) at u = 0.5.
+    const north = intersectSpaceCylinder(camPos, { x: 0, y: 0, z: -1 }, room)!;
+    expect(north.face).toBe("north");
+    expect(north.wallIndex).toBe(0);
+    expect(north.u).toBeCloseTo(0.5, 4);
+    expect(north.t).toBeCloseTo(room.radius, 2);
+
+    const east = intersectSpaceCylinder(camPos, { x: 1, y: 0, z: 0 }, room)!;
+    expect(east.face).toBe("east");
+    expect(east.wallIndex).toBe(1);
+    expect(east.u).toBeCloseTo(0.5, 4);
+
+    const south = intersectSpaceCylinder(camPos, { x: 0, y: 0, z: 1 }, room)!;
+    expect(south.face).toBe("south");
+    expect(south.wallIndex).toBe(2);
+    expect(south.u).toBeCloseTo(0.5, 4);
+
+    const west = intersectSpaceCylinder(camPos, { x: -1, y: 0, z: 0 }, room)!;
+    expect(west.face).toBe("west");
+    expect(west.wallIndex).toBe(3);
+    expect(west.u).toBeCloseTo(0.5, 4);
+
+    // Moving right increases u left-to-right across the curved North wall.
+    const leftHit = intersectSpaceCylinder(camPos, { x: -0.2, y: 0, z: -1 }, room)!;
+    const rightHit = intersectSpaceCylinder(camPos, { x: 0.2, y: 0, z: -1 }, room)!;
+    expect(rightHit.u).toBeGreaterThan(leftHit.u);
+  });
+
+  it("projects 360° equirectangular sky dome everywhere above the floor edge with zero top cutoff", () => {
+    const camPos = { x: 2320, y: 1200, z: 1120 };
+    const room = computeSpaceRoomBounds(worldBounds, camPos, 2400, "dome");
+
+    // Floor exclusion invariant: any ray hitting the circular floor disc returns null (alpha = 0).
+    expect(sampleSpaceDome(camPos, { x: 0, y: -1, z: 0 }, room)).toBeNull();
+    expect(sampleSpaceDome(camPos, { x: 0, y: -0.85, z: -0.52 }, room)).toBeNull();
+    expect(sampleSpaceDome(camPos, { x: 0.5, y: -0.85, z: 0.2 }, room)).toBeNull();
+
+    // Downward ray that clears the circular floor perimeter DOES hit the surrounding 360° panorama.
+    const pastRim = sampleSpaceDome(camPos, { x: 0, y: -0.1, z: -0.995 }, room);
+    expect(pastRim).not.toBeNull();
+    expect(pastRim!.v).toBeGreaterThan(0.5);
+
+    // Horizon cardinal rays map cleanly around u in [0, 1) at v = 0.5.
+    const north = sampleSpaceDome(camPos, { x: 0, y: 0, z: -1 }, room)!;
+    expect(north.u).toBeCloseTo(0.5, 5);
+    expect(north.v).toBeCloseTo(0.5, 5);
+
+    const east = sampleSpaceDome(camPos, { x: 1, y: 0, z: 0 }, room)!;
+    expect(east.u).toBeCloseTo(0.75, 5);
+    expect(east.v).toBeCloseTo(0.5, 5);
+
+    const west = sampleSpaceDome(camPos, { x: -1, y: 0, z: 0 }, room)!;
+    expect(west.u).toBeCloseTo(0.25, 5);
+    expect(west.v).toBeCloseTo(0.5, 5);
+
+    // Straight-up zenith works with zero top cutoff and finite coordinates (even in Floor view looking up!).
+    const zenith = sampleSpaceDome({ x: 2320, y: 18, z: 1120 }, { x: 0, y: 1, z: 0 }, room)!;
+    expect(Number.isFinite(zenith.u)).toBe(true);
+    expect(zenith.v).toBeCloseTo(0, 5);
+
+    // Yaw rotation and horizon elevation offsets shift u and v predictably.
+    const rotated = sampleSpaceDome(camPos, { x: 0, y: 0, z: -1 }, room, Math.PI / 2, 0)!;
+    expect(rotated.u).toBeCloseTo(0.75, 5);
+    const shiftedUp = sampleSpaceDome(camPos, { x: 0, y: 0, z: -1 }, room, 0, Math.PI / 6)!;
+    expect(shiftedUp.v).toBeCloseTo(0.5 - 1 / 6, 5);
+
+    // Moving right along SpaceCamera's right vector increases u left-to-right.
+    const cam = new SpaceCamera();
+    cam.current.yaw = 0;
+    cam.current.pitch = -0.05;
+    const { f, r } = cam.basis();
+    const left = sampleSpaceDome({ x: 2320, y: 18, z: 1120 }, { x: f.x - r.x * 0.2, y: 0.1, z: f.z - r.z * 0.2 }, room)!;
+    const right = sampleSpaceDome({ x: 2320, y: 18, z: 1120 }, { x: f.x + r.x * 0.2, y: 0.1, z: f.z + r.z * 0.2 }, room)!;
+    expect(right.u).toBeGreaterThan(left.u);
   });
 
   it("maps wall UVs accurately for bottom, center, top, repeat, mirror, fit, and stretch options", () => {

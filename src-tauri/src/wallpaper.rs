@@ -120,6 +120,40 @@ pub fn read_wallpaper(
     Ok(Some(read_image_as_data_url(&path)?))
 }
 
+/// List available bundled 360° equirectangular panoramas in `wallpapers/360/`,
+/// sorted alphabetically.
+#[tauri::command]
+pub fn list_wallpapers_360(app: tauri::AppHandle) -> Result<Vec<String>, String> {
+    let Some(root) = wallpapers_root(&app) else {
+        return Ok(Vec::new());
+    };
+    Ok(names_in_mode(&root, "360").into_iter().collect())
+}
+
+/// Read a single bundled 360° equirectangular panorama as a data URL.
+///
+/// `name` must be a bare file name returned by `list_wallpapers_360`.
+/// Returns `None` if the file is missing.
+#[tauri::command]
+pub fn read_wallpaper_360(
+    app: tauri::AppHandle,
+    name: String,
+) -> Result<Option<String>, String> {
+    // Guard against path traversal — `name` must be a bare file name.
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+        return Err("invalid wallpaper name".to_string());
+    }
+
+    let Some(root) = wallpapers_root(&app) else {
+        return Ok(None);
+    };
+    let path = root.join("360").join(&name);
+    if !path.is_file() || !is_image(&path) {
+        return Ok(None);
+    }
+    Ok(Some(read_image_as_data_url(&path)?))
+}
+
 // ── Custom (user-supplied) wallpapers ───────────────────────────────────────
 //
 // Unlike the bundled set, a custom wallpaper is a single image the user picks

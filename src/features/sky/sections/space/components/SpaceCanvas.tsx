@@ -1,5 +1,6 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type ReactNode } from "react";
-import { IconGrip, IconImage, IconSkipBack, IconSkipForward } from "../../../../../shared/ui/icons";
+import { IconFolderOpen, IconGrip, IconImage, IconSkipBack, IconSkipForward } from "../../../../../shared/ui/icons";
+import { prettyWallpaperName } from "../../../../media-dashboard";
 import { useSectionActive } from "../../../navigation/SidebarSlot";
 import {
   DEFAULT_AERIAL_PITCH,
@@ -29,7 +30,11 @@ import {
 } from "../lib/layout";
 import { renderSpaceScene, type SpaceThemeColors } from "../lib/renderer";
 import { SpaceWallSkybox } from "../lib/wallSkybox";
-import { SPACE_WALL_FIT_OPTIONS, type SpaceWallState } from "../hooks/useSpaceWallpapers";
+import {
+  SPACE_WALL_FIT_OPTIONS,
+  SPACE_WALL_SHAPE_OPTIONS,
+  type SpaceWallState,
+} from "../hooks/useSpaceWallpapers";
 import { SpaceGestureWidget, type SpaceGestureHandle } from "./SpaceGestureWidget";
 
 export type SpaceHandle = {
@@ -157,9 +162,25 @@ export const SpaceCanvas = forwardRef<SpaceHandle, Props>(function SpaceCanvas(p
     const skybox = skyboxRef.current;
     if (!skybox) return;
     const ws = props.wallState;
-    skybox.setWalls(Boolean(ws?.enabled), ws?.fit ?? "center", ws?.walls ?? null);
+    skybox.setConfig({
+      enabled: Boolean(ws?.enabled),
+      shape: ws?.shape ?? "dome",
+      fit: ws?.fit ?? "center",
+      walls: ws?.walls ?? null,
+      dome: ws?.dome ?? null,
+      domeYawDeg: ws?.domeYawDeg ?? 0,
+      domeHorizonDeg: ws?.domeHorizonDeg ?? 0,
+    });
     wake.current();
-  }, [props.wallState?.enabled, props.wallState?.fit, props.wallState?.walls]);
+  }, [
+    props.wallState?.enabled,
+    props.wallState?.shape,
+    props.wallState?.fit,
+    props.wallState?.walls,
+    props.wallState?.dome,
+    props.wallState?.domeYawDeg,
+    props.wallState?.domeHorizonDeg,
+  ]);
 
   useEffect(() => {
     if (!active || !root.current || !canvas.current) return;
@@ -173,7 +194,15 @@ export const SpaceCanvas = forwardRef<SpaceHandle, Props>(function SpaceCanvas(p
     skyboxRef.current = skybox;
     if (skybox && latest.current.wallState) {
       const ws = latest.current.wallState;
-      skybox.setWalls(ws.enabled, ws.fit, ws.walls);
+      skybox.setConfig({
+        enabled: ws.enabled,
+        shape: ws.shape,
+        fit: ws.fit,
+        walls: ws.walls,
+        dome: ws.dome,
+        domeYawDeg: ws.domeYawDeg,
+        domeHorizonDeg: ws.domeHorizonDeg,
+      });
     }
 
     const cam = camera.current;
@@ -1211,8 +1240,10 @@ export const SpaceCanvas = forwardRef<SpaceHandle, Props>(function SpaceCanvas(p
             }}
             title={
               props.wallState.enabled
-                ? `Space walls: ${props.wallState.activeLabel ?? "PilPod wallpapers"} (${props.wallState.fit})`
-                : "Space walls: Off (click to paint with PilPod wallpapers)"
+                ? props.wallState.shape === "dome"
+                  ? `360° Dome: ${props.wallState.activeLabel ?? "360° sky environment"}`
+                  : `${props.wallState.shape === "cylinder" ? "360° Ring" : "4 Walls"}: ${props.wallState.activeLabel ?? "PilPod wallpapers"} (${props.wallState.fit})`
+                : "Space walls: Off (click to choose a 360° sky or wall wallpapers)"
             }
           >
             <IconImage />
@@ -1235,14 +1266,14 @@ export const SpaceCanvas = forwardRef<SpaceHandle, Props>(function SpaceCanvas(p
         </button>
       </div>
 
-      {/* Space Wallpapers Popover */}
+      {/* Space Wallpapers & 360° Environment Popover */}
       {props.wallState ? (
         <div
           className="sky-space-walls-panel"
           hidden={!wallsMenu}
           data-space-ui
           role="dialog"
-          aria-label="Space wall wallpapers"
+          aria-label="Space wall wallpapers and 360° environments"
         >
           <div className="sky-space-walls-panel__head">
             <span className="sky-space-walls-panel__title">
@@ -1254,78 +1285,224 @@ export const SpaceCanvas = forwardRef<SpaceHandle, Props>(function SpaceCanvas(p
               className={`sky-btn sky-space-walls-panel__toggle${props.wallState.enabled ? " is-active" : ""}`}
               onClick={() => props.wallState!.setEnabled(!props.wallState!.enabled)}
               aria-pressed={props.wallState.enabled}
-              title={props.wallState.enabled ? "Hide wall wallpapers" : "Show wall wallpapers"}
+              title={props.wallState.enabled ? "Hide walls & 360° sky" : "Show walls & 360° sky"}
             >
               {props.wallState.enabled ? "On" : "Off"}
             </button>
           </div>
 
-          <div className="sky-space-walls-panel__sub">
-            <span className="sky-space-walls-panel__name" title={props.wallState.activeLabel ?? undefined}>
-              {props.wallState.enabled
-                ? props.wallState.activeLabel ?? "PilPod wallpapers"
-                : "Walls hidden"}
-            </span>
-            {props.wallState.enabled && props.wallState.availableCount > 0 ? (
-              <span className="sky-space-walls-panel__meta">4 walls (+1, +2, +3)</span>
-            ) : null}
-          </div>
-
-          <div className="sky-space-walls-panel__section">
-            <span className="sky-space-walls-panel__label">Wall fit</span>
-            <div className="sky-space-walls-panel__fits" role="group" aria-label="Wall wallpaper fit and alignment">
-              {SPACE_WALL_FIT_OPTIONS.map((opt) => (
+          <div className="sky-space-walls-panel__shapes" role="group" aria-label="Wall shape mode">
+            {SPACE_WALL_SHAPE_OPTIONS.map((opt) => {
+              const isSelected = props.wallState!.enabled && props.wallState!.shape === opt.id;
+              return (
                 <button
                   key={opt.id}
                   type="button"
-                  className={`sky-btn${props.wallState!.fit === opt.id ? " is-active" : ""}`}
-                  disabled={!props.wallState!.enabled}
-                  onClick={() => props.wallState!.setFit(opt.id)}
+                  className={`sky-btn${isSelected ? " is-active" : ""}`}
+                  onClick={() => {
+                    if (!props.wallState!.enabled) props.wallState!.setEnabled(true);
+                    props.wallState!.setShape(opt.id);
+                  }}
                   title={opt.title}
-                  aria-pressed={props.wallState!.fit === opt.id}
+                  aria-pressed={isSelected}
                 >
                   {opt.label}
                 </button>
-              ))}
-            </div>
+              );
+            })}
           </div>
 
-          <div className="sky-space-walls-panel__nav">
-            <button
-              type="button"
-              className="sky-btn"
-              onClick={props.wallState.prevWallpaper}
-              disabled={props.wallState.availableCount < 2}
-              title="Previous PilPod wallpaper (updates main view & shifts all 4 walls)"
-              aria-label="Previous PilPod wallpaper"
-            >
-              <IconSkipBack />
-              Prev
-            </button>
-            <button
-              type="button"
-              className="sky-btn"
-              onClick={props.wallState.nextWallpaper}
-              disabled={props.wallState.availableCount < 2}
-              title="Next PilPod wallpaper (updates main view & shifts all 4 walls)"
-              aria-label="Next PilPod wallpaper"
-            >
-              Next
-              <IconSkipForward />
-            </button>
-            {props.onOpenWallpaperSettings ? (
-              <button
-                type="button"
-                className="sky-link sky-space-walls-panel__manage"
-                onClick={() => {
-                  setWallsMenu(false);
-                  props.onOpenWallpaperSettings?.();
-                }}
-              >
-                Manage…
-              </button>
+          <div className="sky-space-walls-panel__sub">
+            <span className="sky-space-walls-panel__name" title={props.wallState.activeLabel ?? undefined}>
+              {props.wallState.enabled
+                ? props.wallState.activeLabel ??
+                  (props.wallState.shape === "dome" ? "360° sky" : "PilPod wallpapers")
+                : "Walls hidden"}
+            </span>
+            {props.wallState.enabled ? (
+              props.wallState.shape === "dome" ? (
+                <span className="sky-space-walls-panel__meta">
+                  {props.wallState.domeIsCustom
+                    ? "Custom 360°"
+                    : props.wallState.domeNames.length > 0
+                      ? `${Math.max(1, props.wallState.domeNames.indexOf(props.wallState.domeCurrent ?? "") + 1)} / ${props.wallState.domeNames.length}`
+                      : "360°"}
+                </span>
+              ) : props.wallState.availableCount > 0 ? (
+                <span className="sky-space-walls-panel__meta">
+                  {props.wallState.shape === "cylinder" ? "360° ring (+1, +2, +3)" : "4 walls (+1, +2, +3)"}
+                </span>
+              ) : null
             ) : null}
           </div>
+
+          {props.wallState.shape === "dome" ? (
+            <>
+              {props.wallState.domeNames.length > 0 ? (
+                <div className="sky-space-walls-panel__section">
+                  <span className="sky-space-walls-panel__label">360° Environments</span>
+                  <div
+                    className="sky-space-walls-panel__dome-grid"
+                    role="listbox"
+                    aria-label="360° sky environments"
+                  >
+                    {props.wallState.domeNames.map((name) => {
+                      const selected =
+                        props.wallState!.enabled &&
+                        !props.wallState!.domeIsCustom &&
+                        props.wallState!.domeCurrent === name;
+                      const label = prettyWallpaperName(name);
+                      return (
+                        <button
+                          key={name}
+                          type="button"
+                          role="option"
+                          aria-selected={selected}
+                          className={`sky-btn sky-space-walls-panel__dome-item${selected ? " is-active" : ""}`}
+                          disabled={!props.wallState!.enabled}
+                          onClick={() => props.wallState!.selectDome(name)}
+                          title={label}
+                        >
+                          {label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="sky-space-walls-panel__sliders">
+                <label className="sky-space-walls-panel__slider">
+                  <span className="sky-space-walls-panel__slider-row">
+                    <span>Rotate</span>
+                    <span>{props.wallState.domeYawDeg}°</span>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={360}
+                    step={1}
+                    value={props.wallState.domeYawDeg}
+                    disabled={!props.wallState.enabled}
+                    onChange={(e) => props.wallState!.setDomeYawDeg(Number(e.target.value))}
+                    onDoubleClick={() => props.wallState!.setDomeYawDeg(0)}
+                    title="Rotate 360° panorama horizontally (double-click to reset)"
+                  />
+                </label>
+                <label className="sky-space-walls-panel__slider">
+                  <span className="sky-space-walls-panel__slider-row">
+                    <span>Horizon</span>
+                    <span>
+                      {props.wallState.domeHorizonDeg > 0 ? `+${props.wallState.domeHorizonDeg}°` : `${props.wallState.domeHorizonDeg}°`}
+                    </span>
+                  </span>
+                  <input
+                    type="range"
+                    min={-30}
+                    max={30}
+                    step={1}
+                    value={props.wallState.domeHorizonDeg}
+                    disabled={!props.wallState.enabled}
+                    onChange={(e) => props.wallState!.setDomeHorizonDeg(Number(e.target.value))}
+                    onDoubleClick={() => props.wallState!.setDomeHorizonDeg(0)}
+                    title="Shift 360° sky horizon elevation up or down (double-click to reset)"
+                  />
+                </label>
+              </div>
+
+              <div className="sky-space-walls-panel__nav">
+                <button
+                  type="button"
+                  className="sky-btn"
+                  onClick={props.wallState.prevDome}
+                  disabled={props.wallState.domeNames.length < 2}
+                  title="Previous 360° environment"
+                  aria-label="Previous 360° environment"
+                >
+                  <IconSkipBack />
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  className="sky-btn"
+                  onClick={props.wallState.nextDome}
+                  disabled={props.wallState.domeNames.length < 2}
+                  title="Next 360° environment"
+                  aria-label="Next 360° environment"
+                >
+                  Next
+                  <IconSkipForward />
+                </button>
+                <button
+                  type="button"
+                  className="sky-btn sky-space-walls-panel__custom"
+                  onClick={() => void props.wallState!.pickCustomDome()}
+                  title="Load a custom 2:1 equirectangular 360° image from disk"
+                >
+                  <IconFolderOpen />
+                  Custom 360°…
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="sky-space-walls-panel__section">
+                <span className="sky-space-walls-panel__label">Wall fit</span>
+                <div className="sky-space-walls-panel__fits" role="group" aria-label="Wall wallpaper fit and alignment">
+                  {SPACE_WALL_FIT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      className={`sky-btn${props.wallState!.fit === opt.id ? " is-active" : ""}`}
+                      disabled={!props.wallState!.enabled}
+                      onClick={() => props.wallState!.setFit(opt.id)}
+                      title={opt.title}
+                      aria-pressed={props.wallState!.fit === opt.id}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="sky-space-walls-panel__nav">
+                <button
+                  type="button"
+                  className="sky-btn"
+                  onClick={props.wallState.prevWallpaper}
+                  disabled={props.wallState.availableCount < 2}
+                  title="Previous PilPod wallpaper (updates main view & shifts all 4 walls)"
+                  aria-label="Previous PilPod wallpaper"
+                >
+                  <IconSkipBack />
+                  Prev
+                </button>
+                <button
+                  type="button"
+                  className="sky-btn"
+                  onClick={props.wallState.nextWallpaper}
+                  disabled={props.wallState.availableCount < 2}
+                  title="Next PilPod wallpaper (updates main view & shifts all 4 walls)"
+                  aria-label="Next PilPod wallpaper"
+                >
+                  Next
+                  <IconSkipForward />
+                </button>
+                {props.onOpenWallpaperSettings ? (
+                  <button
+                    type="button"
+                    className="sky-link sky-space-walls-panel__manage"
+                    onClick={() => {
+                      setWallsMenu(false);
+                      props.onOpenWallpaperSettings?.();
+                    }}
+                  >
+                    Manage…
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
         </div>
       ) : null}
 
