@@ -1,29 +1,44 @@
-import { canSkip, diagnosisHint, primaryActionLabel } from "../lib/status";
+import { useState } from "react";
+import { canDrop, canSkip, diagnosisHint, primaryActionLabel } from "../lib/status";
 import type { BrowserSetupInfo } from "../types";
 import { StatusBadge } from "./StatusBadge";
 
 /**
- * One browser row: icon, name, state, and the single most useful next action.
- *
- * Presentational only — every wording decision comes from `lib/status`, so the
- * copy is unit-tested and this file has no branches worth testing.
+ * One browser row: icon, name, state, and the single most useful next action
+ * plus Drop / Restore controls (available for any browser).
  */
 export function BrowserSetupCard({
   browser,
   onActivate,
   onSkip,
+  onDrop,
+  onRestore,
 }: {
   browser: BrowserSetupInfo;
   onActivate: (id: string) => void;
   onSkip: (id: string) => void;
+  onDrop: (id: string) => void;
+  onRestore: (id: string) => void;
 }) {
+  const [confirmDrop, setConfirmDrop] = useState(false);
   const action = primaryActionLabel(browser);
   const hint = diagnosisHint(browser);
-  const unsupported = browser.storeSupport === "unsupported";
+  const isDropped = browser.activationState === "dropped";
+  const isActive = browser.activationState === "active";
+  const muted = isDropped || browser.storeSupport === "unsupported";
+
+  const handleDropClick = () => {
+    if (isActive && !confirmDrop) {
+      setConfirmDrop(true);
+      return;
+    }
+    setConfirmDrop(false);
+    onDrop(browser.id);
+  };
 
   return (
     <div
-      className={`xs-card${unsupported ? " xs-card--muted" : ""}`}
+      className={`xs-card${muted ? " xs-card--muted" : ""}`}
       data-state={browser.activationState}
     >
       <div className="xs-card__main">
@@ -39,25 +54,58 @@ export function BrowserSetupCard({
         </div>
 
         <div className="xs-card__actions">
-          {canSkip(browser) && (
-            <button
-              type="button"
-              className="xs-btn xs-btn--ghost"
-              onClick={() => onSkip(browser.id)}
-            >
-              Skip for now
-            </button>
-          )}
-          {action && (
-            <button
-              type="button"
-              className={`xs-btn${
-                browser.activationState === "active" ? " xs-btn--ghost" : " xs-btn--primary"
-              }`}
-              onClick={() => onActivate(browser.id)}
-            >
-              {action}
-            </button>
+          {confirmDrop ? (
+            <>
+              <button
+                type="button"
+                className="xs-btn xs-btn--danger"
+                onClick={handleDropClick}
+              >
+                Confirm drop
+              </button>
+              <button
+                type="button"
+                className="xs-btn xs-btn--ghost"
+                onClick={() => setConfirmDrop(false)}
+              >
+                Cancel
+              </button>
+            </>
+          ) : (
+            <>
+              {canSkip(browser) && (
+                <button
+                  type="button"
+                  className="xs-btn xs-btn--ghost"
+                  onClick={() => onSkip(browser.id)}
+                >
+                  Skip for now
+                </button>
+              )}
+              {canDrop(browser) && (
+                <button
+                  type="button"
+                  className="xs-btn xs-btn--ghost xs-btn--drop"
+                  title={`Drop ${browser.displayName} from PilPod`}
+                  onClick={handleDropClick}
+                >
+                  Drop
+                </button>
+              )}
+              {action && (
+                <button
+                  type="button"
+                  className={`xs-btn${
+                    isActive || isDropped ? " xs-btn--ghost" : " xs-btn--primary"
+                  }`}
+                  onClick={() =>
+                    isDropped ? onRestore(browser.id) : onActivate(browser.id)
+                  }
+                >
+                  {action}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>

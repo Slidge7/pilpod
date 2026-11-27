@@ -22,6 +22,7 @@ export function ExtensionSetupPanel({
 }) {
   const { overview, loading, error } = api;
   const [openBrowserId, setOpenBrowserId] = useState<string | null>(null);
+  const [pickerRevision, setPickerRevision] = useState(0);
 
   const open = api.browserById(openBrowserId ?? "");
 
@@ -38,6 +39,20 @@ export function ExtensionSetupPanel({
   const skip = useCallback(
     (id: string) => {
       void api.skip(id);
+    },
+    [api],
+  );
+
+  const drop = useCallback(
+    (id: string) => {
+      void api.drop(id).then(() => setPickerRevision((n) => n + 1));
+    },
+    [api],
+  );
+
+  const restore = useCallback(
+    (id: string) => {
+      void api.restore(id).then(() => setPickerRevision((n) => n + 1));
     },
     [api],
   );
@@ -82,18 +97,54 @@ export function ExtensionSetupPanel({
       </header>
 
       {/* Pick profiles and add the companion in one go (one-click where possible). */}
-      <QuickInstallPicker onApplied={() => void api.refresh()} />
+      <QuickInstallPicker
+        refreshKey={pickerRevision}
+        onApplied={() => void api.refresh()}
+      />
 
       {loading && overview.browsers.length === 0 ? (
         <p className="xs-empty">Looking for browsers…</p>
       ) : overview.browsers.length === 0 ? (
         <p className="xs-empty">No browsers detected on this machine.</p>
       ) : (
-        <div className="xs-list">
-          {overview.browsers.map((b) => (
-            <BrowserSetupCard key={b.id} browser={b} onActivate={activate} onSkip={skip} />
-          ))}
-        </div>
+        <>
+          {overview.browsers.some((b) => b.activationState !== "dropped") ? (
+            <div className="xs-list">
+              {overview.browsers
+                .filter((b) => b.activationState !== "dropped")
+                .map((b) => (
+                  <BrowserSetupCard
+                    key={b.id}
+                    browser={b}
+                    onActivate={activate}
+                    onSkip={skip}
+                    onDrop={drop}
+                    onRestore={restore}
+                  />
+                ))}
+            </div>
+          ) : null}
+
+          {overview.browsers.some((b) => b.activationState === "dropped") ? (
+            <section className="xs-dropped" aria-label="Dropped browsers">
+              <h3 className="xs-section-label">Dropped browsers</h3>
+              <div className="xs-list">
+                {overview.browsers
+                  .filter((b) => b.activationState === "dropped")
+                  .map((b) => (
+                    <BrowserSetupCard
+                      key={b.id}
+                      browser={b}
+                      onActivate={activate}
+                      onSkip={skip}
+                      onDrop={drop}
+                      onRestore={restore}
+                    />
+                  ))}
+              </div>
+            </section>
+          ) : null}
+        </>
       )}
 
       {error && <p className="xs-error">{error}</p>}

@@ -9,21 +9,19 @@
 //! player without knowing it exists, and `PROTOCOL.md` and the companion
 //! extension are untouched.
 //!
-//! This module is a *sibling* of the browser bridge, never a layer on top of
-//! it. It exposes three things to the rest of the app:
+//! This module is a *sibling* of the browser bridge, never a browser itself.
+//! It exposes three things to the rest of the app:
 //!
-//!   * [`detected_browser_row`] — the player as a one-tab browser row, appended
-//!     in `browser_detector::build_browsers_payload`.
+//!   * `inapp://media` + [`media_snapshot`] — live playback state for the
+//!     player window, playlist card, and Space decks (never injected into
+//!     `browsers://update`).
 //!   * [`send_command`] — the `action` enum, routed from
 //!     `browser_bridge::command::browser_media_control`.
 //!   * [`open`] / [`navigate`] / [`stop`] — track transport, driven by
 //!     `playlist_player` when the session's target is `InApp`.
 //!
 //! State lives in a module-global (set once in `init`) rather than Tauri's
-//! managed state: the payload seam in `build_browsers_payload` has no
-//! `AppHandle`, and threading a parameter through its callers would smear this
-//! feature across files that have no business knowing about it. Same pattern as
-//! `browser_icon::init` / `browser_profile_order::init`.
+//! managed state, matching `browser_icon::init` / `browser_profile_order::init`.
 
 pub mod agent;
 pub mod bridge;
@@ -33,16 +31,14 @@ pub mod state;
 pub mod window;
 
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
-use crate::browser_dto::DetectedBrowser;
 use crate::playlist_player::track_url::StagePlan;
 use bridge::Report;
 use dto::{InAppMediaDto, StageDto, StageReport};
 
-/// Compact media snapshot for the player window's own UI.
+/// Compact media snapshot for the player window and playlist controls.
 pub const EVT_MEDIA: &str = "inapp://media";
 /// What the stage should be showing (PilPod's own stage page listens).
 pub const EVT_STAGE: &str = "inapp://stage";
@@ -51,13 +47,8 @@ pub const EVT_CMD: &str = "inapp://cmd";
 
 pub use state::{InAppSession, INAPP_BROWSER_ID, INAPP_TAB_ID, INAPP_WINDOW_ID};
 
-/// Progress-only reports repaint the dashboard at most this often (same budget
-/// as the WS bridge's `PROG_EMIT_THROTTLE`). State changes bypass it.
-const PROG_EMIT_THROTTLE: Duration = Duration::from_millis(250);
-
 struct Inner {
     session: Option<InAppSession>,
-    last_emit: Instant,
 }
 
 pub struct InAppState {
@@ -71,10 +62,7 @@ static STATE: OnceLock<Handle> = OnceLock::new();
 /// Register the module. Called once from `app/setup.rs`.
 pub fn init() {
     let _ = STATE.set(Arc::new(InAppState {
-        inner: Mutex::new(Inner {
-            session: None,
-            last_emit: Instant::now() - PROG_EMIT_THROTTLE,
-        }),
+        inner: Mutex::new(Inner { session: None }),
     }));
 }
 
@@ -83,20 +71,14 @@ fn handle() -> Option<&'static Handle> {
 }
 
 /// True while a player session exists. Cheap: one lock, no allocation.
+#[allow(dead_code)]
 pub fn is_active() -> bool {
     handle()
         .and_then(|h| h.inner.lock().ok().map(|g| g.session.is_some()))
         .unwrap_or(false)
 }
 
-/// The player as a one-tab "browser" row for `browsers://update`.
-/// `None` ⇒ nothing to add, the dashboard is unchanged.
-pub fn detected_browser_row() -> Option<DetectedBrowser> {
-    let guard = handle()?.inner.lock().ok()?;
-    guard.session.as_ref().map(InAppSession::to_detected_browser)
-}
-
-/// Current media snapshot for the player window (and its hydration command).
+/// Current media snapshot for the player window, playlist card, and Space decks.
 pub fn media_snapshot() -> InAppMediaDto {
     handle()
         .and_then(|h| h.inner.lock().ok())
@@ -128,20 +110,11 @@ fn emit_stage(app: &AppHandle) {
 /// Same destination as the injected agent's reports — different transport.
 pub fn on_stage_report(app: &AppHandle, report: StageReport) {
     let Some(h) = handle() else { return };
-    let (changed, audio_fix) = {
+    let audio_fix = {
         let Ok(mut guard) = h.inner.lock() else { return };
-        let g: &mut Inner = &mut guard;
-        let Some(session) = g.session.as_mut() else { return };
-        let before = session.state_sig();
+        let Some(session) = guard.session.as_mut() else { return };
         session.apply_stage(&report);
-        let fix = session.take_audio_fix();
-        let changed = before != session.state_sig();
-        if changed || g.last_emit.elapsed() >= PROG_EMIT_THROTTLE {
-            g.last_emit = Instant::now();
-            (true, fix)
-        } else {
-            (false, fix)
-        }
+        session.take_audio_fix()
     };
 
     if let Some((volume, muted)) = audio_fix {
@@ -150,9 +123,6 @@ pub fn on_stage_report(app: &AppHandle, report: StageReport) {
     }
 
     emit_media(app);
-    if changed {
-        emit_browsers(app);
-    }
 }
 
 /// The stage page's track finished — same handling as the agent's `ended`.
@@ -188,7 +158,6 @@ pub fn open(app: &AppHandle, url: &str) {
         }
     }
     window::open_or_navigate(app, target);
-    emit_browsers(app);
     emit_media(app);
     emit_stage(app);
 }
@@ -206,7 +175,6 @@ pub fn navigate(app: &AppHandle, url: &str) {
         }
     }
     window::open_or_navigate(app, target);
-    emit_browsers(app);
     emit_media(app);
     emit_stage(app);
 }
@@ -216,7 +184,6 @@ pub fn stop(app: &AppHandle) {
     let existed = clear_session();
     window::close(app);
     if existed {
-        emit_browsers(app);
         emit_media(app);
     }
 }
@@ -240,7 +207,6 @@ pub fn on_window_gone(app: &AppHandle) {
     // destroyed".
     eprintln!("[inapp] player window destroyed");
     if clear_session() {
-        emit_browsers(app);
         emit_media(app);
     }
     crate::playlist_player::on_inapp_closed(app);
@@ -251,7 +217,6 @@ pub fn on_window_gone(app: &AppHandle) {
 /// in the UI instead of the surface just disappearing.
 pub fn on_window_failed(app: &AppHandle, error: &str) {
     if clear_session() {
-        emit_browsers(app);
         emit_media(app);
     }
     crate::playlist_player::on_inapp_error(app, error);
@@ -350,19 +315,15 @@ pub fn on_report(app: &AppHandle, raw: &str) {
 
     let Some(h) = handle() else { return };
     let mut audio_fix = None;
-    let should_emit = {
+    {
         let Ok(mut guard) = h.inner.lock() else { return };
-        // One deref of the guard, then disjoint field borrows off it: `session`
-        // and `last_emit` are both touched below.
-        let g: &mut Inner = &mut guard;
         // A report with no session means the window outlived its playlist —
         // ignore it rather than resurrecting a dead session.
-        let Some(session) = g.session.as_mut() else { return };
+        let Some(session) = guard.session.as_mut() else { return };
 
-        let immediate = match report {
+        match report {
             Report::State(st) => {
                 let st = *st;
-                let before = session.state_sig();
                 session.url = st.url;
                 session.page_title = st.page_title;
                 session.playback_state = st.playback_state;
@@ -379,7 +340,6 @@ pub fn on_report(app: &AppHandle, raw: &str) {
                 session.in_pip = st.in_pip;
                 session.has_media = st.has_media;
                 audio_fix = session.take_audio_fix();
-                before != session.state_sig()
             }
             Report::Progress { current_time, duration, playing } => {
                 session.current_time = current_time;
@@ -392,24 +352,12 @@ pub fn on_report(app: &AppHandle, raw: &str) {
                     session.can_seek = true;
                 }
                 let want = if playing { "playing" } else { "paused" };
-                let flipped = session.playback_state != want;
                 session.playback_state = want.into();
                 session.has_media = true;
-                flipped
             }
-            _ => false,
-        };
-
-        if immediate {
-            g.last_emit = Instant::now();
-            true
-        } else if g.last_emit.elapsed() >= PROG_EMIT_THROTTLE {
-            g.last_emit = Instant::now();
-            true
-        } else {
-            false
+            _ => {}
         }
-    };
+    }
 
     // Restore the user's volume on a freshly loaded track (outside the lock).
     if let Some((volume, muted)) = audio_fix {
@@ -417,36 +365,5 @@ pub fn on_report(app: &AppHandle, raw: &str) {
         send_command(app, "muteTab", Some(if muted { 1.0 } else { 0.0 }));
     }
 
-    // The player window's own UI is tiny to serialise, so it always gets the
-    // update; the dashboard payload (every browser, every tab) stays throttled.
     emit_media(app);
-    if should_emit {
-        emit_browsers(app);
-    }
-}
-
-/// Re-emit `browsers://update` so the dashboard picks the player row up. Uses
-/// the detector's own builder, so the in-app row and the real browsers always
-/// travel together in one payload.
-fn emit_browsers(app: &AppHandle) {
-    use crate::browser_detector::{
-        DetectedBrowsersState, ExtensionInstalledState, ReconnectingBrowsersState,
-    };
-    let (Some(detected), Some(slots), Some(ext), Some(reconnecting), Some(ws)) = (
-        app.try_state::<DetectedBrowsersState>(),
-        app.try_state::<crate::browser_tabs::BrowserSlotsMap>(),
-        app.try_state::<ExtensionInstalledState>(),
-        app.try_state::<ReconnectingBrowsersState>(),
-        app.try_state::<crate::browser_bridge::WsConnectionMap>(),
-    ) else {
-        return;
-    };
-    crate::browser_detector::emit_browsers_to_ui(
-        app,
-        &detected,
-        &slots,
-        &ext,
-        &reconnecting,
-        &ws,
-    );
 }

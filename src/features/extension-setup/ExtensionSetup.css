@@ -86,6 +86,27 @@ html.dark .xs-card[data-state="active"] {
   opacity: 0.55;
 }
 
+.xs-card[data-state="dropped"] {
+  opacity: 0.65;
+  border-style: dashed;
+}
+
+.xs-dropped {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.xs-section-label {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  opacity: 0.55;
+}
+
 .xs-card__main {
   display: flex;
   align-items: center;
@@ -210,6 +231,18 @@ html.dark .xs-card[data-state="active"] {
   color: var(--pilpod-text);
   border-color: var(--pilpod-border-strong);
   box-shadow: var(--pilpod-card-shadow);
+}
+
+.xs-btn--drop:hover:not(:disabled),
+.xs-btn--danger {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(248, 113, 113, 0.14);
+  color: #fca5a5;
+}
+
+.xs-btn--danger:hover:not(:disabled) {
+  background: rgba(248, 113, 113, 0.24);
+  border-color: rgba(248, 113, 113, 0.6);
 }
 
 /* ── Guide ──────────────────────────────────────────────────────────────── */

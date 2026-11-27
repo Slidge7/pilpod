@@ -12,7 +12,14 @@ const REFRESH_MS = 3000;
  * and its own install button (see `BrowserInstallCard`). Browsers that can't
  * install the companion are listed in one line at the end.
  */
-export function QuickInstallPicker({ onApplied }: { onApplied?: () => void }) {
+export function QuickInstallPicker({
+  onApplied,
+  refreshKey = 0,
+}: {
+  onApplied?: () => void;
+  /** Increment when browsers are dropped/restored so the picker reloads at once. */
+  refreshKey?: number;
+}) {
   const [targets, setTargets] = useState<InstallTarget[]>([]);
   const [error, setError] = useState<string | null>(null);
   const alive = useRef(true);
@@ -36,7 +43,7 @@ export function QuickInstallPicker({ onApplied }: { onApplied?: () => void }) {
       alive.current = false;
       clearInterval(t);
     };
-  }, [load]);
+  }, [load, refreshKey]);
 
   const changed = useCallback(() => {
     void load();

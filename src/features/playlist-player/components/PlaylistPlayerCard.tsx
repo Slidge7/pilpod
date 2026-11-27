@@ -12,7 +12,8 @@ import {
   Spinner,
 } from "../../../shared/ui/icons";
 import type { PlaylistPlayerApi } from "../hooks/usePlaylistPlayer";
-import { playerErrorMessage } from "../types";
+import { useInAppPlayerTab } from "../hooks/useInAppPlayerTab";
+import { INAPP_BROWSER_ID, playerErrorMessage } from "../types";
 import { PlayerModeButtons } from "./PlayerModeButtons";
 
 type Props = {
@@ -50,6 +51,7 @@ export function PlaylistPlayerCard({
   onPip,
 }: Props) {
   const { player } = api;
+  const inAppTab = useInAppPlayerTab(player.active && player.target === "inApp");
 
   const playlist = useMemo(
     () =>
@@ -60,11 +62,23 @@ export function PlaylistPlayerCard({
   );
 
   const located = useMemo(() => {
-    if (!player.active || !player.browserId || player.tabId == null) return null;
+    if (!player.active) return null;
+    if (player.target === "inApp") {
+      return inAppTab
+        ? { browserId: INAPP_BROWSER_ID, displayName: "PilPod Player", tab: inAppTab }
+        : null;
+    }
+    if (!player.browserId || player.tabId == null) return null;
     const browser = browsers.find((b) => b.id === player.browserId);
     const tab = browser?.tabs.find((t) => t.tabId === player.tabId);
-    return browser && tab ? { browser, tab } : null;
-  }, [player.active, player.browserId, player.tabId, browsers]);
+    return browser && tab
+      ? {
+          browserId: browser.id,
+          displayName: browser.profileLabel ?? browser.displayName,
+          tab,
+        }
+      : null;
+  }, [player.active, player.target, player.browserId, player.tabId, browsers, inAppTab]);
 
   if (!player.active) return null;
 
@@ -72,9 +86,7 @@ export function PlaylistPlayerCard({
     ? `${playlist.emoji ? `${playlist.emoji} ` : ""}${playlist.name}`
     : "Playlist";
 
-  const displayName = located
-    ? located.browser.profileLabel ?? located.browser.displayName
-    : "";
+  const displayName = located?.displayName ?? "";
 
   return (
     <section
@@ -142,7 +154,7 @@ export function PlaylistPlayerCard({
         <ul className="pilpod-playlist-player__tab">
           <MediaItemCard
             tab={located.tab}
-            browserId={located.browser.id}
+            browserId={located.browserId}
             browserDisplayName={displayName}
             variant="inset"
             busy={pendingKeys.has(tabRowKey(located.tab))}

@@ -74,13 +74,20 @@ describe("gateDecision", () => {
     expect(d).toEqual({ show: false, reason: "nothingToSetUp" });
   });
 
-  it("stays hidden when every browser was skipped", () => {
-    const d = gateDecision(
+  it("stays hidden when every browser was skipped or dropped", () => {
+    const skipped = gateDecision(
       overview({ browsers: [browser({ activationState: "skipped" })] }),
       false,
     );
-    expect(d.show).toBe(false);
-    expect(d.reason).toBe("nothingToSetUp");
+    expect(skipped.show).toBe(false);
+    expect(skipped.reason).toBe("nothingToSetUp");
+
+    const dropped = gateDecision(
+      overview({ browsers: [browser({ activationState: "dropped" })] }),
+      false,
+    );
+    expect(dropped.show).toBe(false);
+    expect(dropped.reason).toBe("nothingToSetUp");
   });
 
   it("stays hidden with no browsers at all", () => {
@@ -137,6 +144,7 @@ describe("setupBadgeCount", () => {
       browser({ id: "d", activationState: "skipped" }),
       browser({ id: "e", activationState: "setupPending" }),
       browser({ id: "f", storeSupport: "unsupported" }),
+      browser({ id: "g", activationState: "dropped" }),
     ];
     expect(setupBadgeCount(list)).toBe(2);
   });
@@ -158,6 +166,7 @@ describe("isBrowserLocked", () => {
       "active",
       "revoked",
       "skipped",
+      "dropped",
     ];
     for (const s of states) {
       expect(isBrowserLocked(s)).toBe(s !== "active");

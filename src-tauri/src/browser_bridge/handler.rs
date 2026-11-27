@@ -190,14 +190,23 @@ pub fn apply_verified_handshake(app: &AppHandle, verified_os_id: Option<&str>) -
 }
 
 pub fn apply_ingest(ingest: BridgeIngest, ctx: &BridgeContext) -> BridgeResult {
-    let now = Instant::now();
-    let incoming_hash = hash_tabs(&ingest.tabs);
-
     // Effective binding: PID-verified truth first, self-reported name fallback.
     let effective_os_id = ingest
         .verified_os_id
         .clone()
         .unwrap_or_else(|| browser_name_to_id(&ingest.browser_name));
+
+    // Dropped browsers are ignored completely: never write slots, never mark
+    // installed, never activate, never drain commands or emit UI updates.
+    if crate::extension_setup::is_dropped(&ctx.app, &effective_os_id) {
+        return BridgeResult {
+            commands: Vec::new(),
+            sync_now: false,
+        };
+    }
+
+    let now = Instant::now();
+    let incoming_hash = hash_tabs(&ingest.tabs);
 
     let changed = if let Ok(mut map) = ctx.browser_slots.lock() {
         match map.get_mut(&ingest.browser_id) {

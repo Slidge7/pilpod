@@ -104,6 +104,17 @@ pub fn state_of(handle: &ActivationStoreHandle, browser_id: &str) -> ActivationS
         .unwrap_or_default()
 }
 
+/// True when the user dropped `os_browser_id` from PilPod.
+///
+/// Convenience helper for bridge / detector / command guards that only hold an
+/// `AppHandle`. Fails open to `false` only if managed state was not registered.
+pub fn is_dropped(app: &tauri::AppHandle, os_browser_id: &str) -> bool {
+    use tauri::Manager;
+    app.try_state::<ActivationStoreHandle>()
+        .and_then(|h| h.lock().ok().map(|s| s.is_dropped(os_browser_id)))
+        .unwrap_or(false)
+}
+
 /// Snapshot every browser's activation state from Tauri managed state.
 ///
 /// This is how the browser-payload path gets activation data without threading

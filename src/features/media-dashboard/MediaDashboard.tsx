@@ -7,7 +7,6 @@ import { PlaylistPlayerCard, usePlaylistPlayer } from "../playlist-player";
 // The opener only — not the feature index, which would import the Sky
 // page and, through it, this module back (a cycle).
 import { openSkyWindow } from "../sky/api";
-import { INAPP_BROWSER_ID } from "../playlist-player/types";
 import { SaveTabMenuButton } from "../vault/components/SaveTabMenuButton";
 import {
   ExtensionSetupPanel,
@@ -117,19 +116,16 @@ export function MediaDashboard() {
   // by the playlist page and the dashboard mini card.
   const playlistPlayer = usePlaylistPlayer();
 
-  // The player tab lives ONLY in the playlist card: hide it from the browser
-  // cards and the active-media strip. Identity-preserving when inactive so the
-  // memoized panel tree doesn't re-render for nothing.
+  // A browser-hosted playlist tab lives ONLY in the playlist card: hide it
+  // from the browser cards and the active-media strip. Identity-preserving when
+  // inactive so the memoized panel tree doesn't re-render for nothing.
   const dashboardBrowsers = useMemo(() => {
     const p = playlistPlayer.player;
-    if (!p.active || p.tabId == null || !p.browserId) return browsers;
-    return browsers.flatMap((b) => {
-      if (b.id !== p.browserId || !b.tabs.some((t) => t.tabId === p.tabId)) return [b];
+    if (!p.active || p.target === "inApp" || p.tabId == null || !p.browserId) return browsers;
+    return browsers.map((b) => {
+      if (b.id !== p.browserId || !b.tabs.some((t) => t.tabId === p.tabId)) return b;
       const tabs = b.tabs.filter((t) => t.tabId !== p.tabId);
-      // The in-app player exists only to host this playlist — with its one tab
-      // shown in the playlist card there is no source row left to render.
-      if (b.id === INAPP_BROWSER_ID && tabs.length === 0) return [];
-      return [{ ...b, tabs, tabCount: Math.max(0, b.tabCount - 1) }];
+      return { ...b, tabs, tabCount: Math.max(0, b.tabCount - 1) };
     });
   }, [browsers, playlistPlayer.player]);
 
@@ -168,6 +164,13 @@ export function MediaDashboard() {
     () => new Map(browsers.map((b) => [b.id, b])),
     [browsers],
   );
+
+  // Clear dock highlight if the selected browser closed or was dropped.
+  useEffect(() => {
+    if (activeDockBrowserId && !browserById.has(activeDockBrowserId)) {
+      setActiveDockBrowserId(null);
+    }
+  }, [activeDockBrowserId, browserById]);
 
   // Render accessory buttons (bookmark) for each tab row.
   const renderTabAccessories = useCallback(

@@ -101,6 +101,8 @@ pub struct InAppMediaDto {
     pub volume: f64,
     pub muted: bool,
     pub can_seek: bool,
+    pub can_pip: bool,
+    pub in_pip: bool,
 }
 
 impl InAppMediaDto {
@@ -118,6 +120,8 @@ impl InAppMediaDto {
             volume: 100.0,
             muted: false,
             can_seek: false,
+            can_pip: false,
+            in_pip: false,
         }
     }
 
@@ -139,6 +143,8 @@ impl InAppMediaDto {
             volume: s.tab_volume,
             muted: s.tab_muted,
             can_seek: s.can_seek,
+            can_pip: s.can_pip,
+            in_pip: s.in_pip,
         }
     }
 }

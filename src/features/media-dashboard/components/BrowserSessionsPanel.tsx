@@ -1017,6 +1017,31 @@ export function BrowserSessionsPanel({
 
   const allTabMatches = useMemo(() => collectAllTabMatches(browsers), [browsers]);
 
+  // Prune stale browser filter keys if a browser is dropped or disappears.
+  useEffect(() => {
+    const liveIds = new Set(browsers.map((b) => b.id));
+    setSelectedBrowsers((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (liveIds.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+    setExcludedBrowsers((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const k of prev) {
+        if (liveIds.has(k)) next.add(k);
+        else changed = true;
+      }
+      return changed ? next : prev;
+    });
+  }, [browsers]);
+
   const textMatches = useMemo(
     () =>
       searching

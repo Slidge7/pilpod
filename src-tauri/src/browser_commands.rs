@@ -39,10 +39,14 @@ pub fn get_browsers(
 /// accepted, so nothing from the frontend reaches the command line unchecked.
 #[tauri::command]
 pub fn open_browser_profile(
+    app: AppHandle,
     os_browser_id: String,
     profile_dir: String,
     add_companion: Option<bool>,
 ) -> Result<(), String> {
+    if crate::extension_setup::is_dropped(&app, &os_browser_id) {
+        return Err(format!("{os_browser_id} is dropped; restore it first"));
+    }
     let known = crate::browser_profiles::snapshot()
         .get(&os_browser_id)
         .is_some_and(|list| list.iter().any(|p| p.can_launch && p.dir == profile_dir));

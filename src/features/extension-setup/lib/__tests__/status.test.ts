@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   browsersNeedingAttention,
+  canDrop,
   canSkip,
   diagnose,
   diagnosisHint,
@@ -16,6 +17,7 @@ const ALL_STATES: ActivationState[] = [
   "active",
   "revoked",
   "skipped",
+  "dropped",
 ];
 
 function browser(over: Partial<BrowserSetupInfo> = {}): BrowserSetupInfo {
@@ -50,18 +52,30 @@ describe("statusBadge", () => {
     expect(statusBadge(browser({ activationState: "revoked" })).tone).toBe("warn");
   });
 
-  it("shows unsupported instead of a setup state, whatever the state says", () => {
+  it("shows unsupported instead of a setup state, unless dropped", () => {
     for (const s of ALL_STATES) {
       const badge = statusBadge(browser({ storeSupport: "unsupported", activationState: s }));
-      expect(badge.label).toBe("Not supported");
-      expect(badge.tone).toBe("muted");
+      if (s === "dropped") {
+        expect(badge.label).toBe("Dropped");
+        expect(badge.tone).toBe("muted");
+      } else {
+        expect(badge.label).toBe("Not supported");
+        expect(badge.tone).toBe("muted");
+      }
     }
   });
 });
 
 describe("primaryActionLabel", () => {
-  it("offers no action for an unsupported browser", () => {
+  it("offers no action for a non-dropped unsupported browser, but offers Restore when dropped", () => {
     expect(primaryActionLabel(browser({ storeSupport: "unsupported" }))).toBeNull();
+    expect(
+      primaryActionLabel(browser({ storeSupport: "unsupported", activationState: "dropped" })),
+    ).toBe("Restore");
+  });
+
+  it("offers Restore for a dropped supported browser", () => {
+    expect(primaryActionLabel(browser({ activationState: "dropped" }))).toBe("Restore");
   });
 
   it("still offers a path for a working browser", () => {
@@ -118,7 +132,24 @@ describe("canSkip", () => {
   });
 });
 
+describe("canDrop", () => {
+  it("allows dropping any non-dropped browser, including active and unsupported", () => {
+    for (const s of ALL_STATES) {
+      expect(canDrop(browser({ activationState: s }))).toBe(s !== "dropped");
+      expect(canDrop(browser({ storeSupport: "unsupported", activationState: s }))).toBe(
+        s !== "dropped",
+      );
+    }
+  });
+});
+
 describe("diagnose", () => {
+  it("reports dropped ahead of unsupported and everything else", () => {
+    expect(
+      diagnose(browser({ storeSupport: "unsupported", activationState: "dropped", launchable: false })),
+    ).toBe("dropped");
+    expect(diagnosisHint(browser({ activationState: "dropped" }))).toContain("Restore");
+  });
   it("reports ok for a working browser", () => {
     expect(diagnose(browser({ activationState: "active" }))).toBe("ok");
   });

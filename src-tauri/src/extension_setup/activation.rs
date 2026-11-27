@@ -34,6 +34,8 @@ pub enum ActivationState {
     Revoked,
     /// User chose "Skip for now". Locked like `Inactive`, but not re-prompted.
     Skipped,
+    /// User dropped this browser from PilPod. Ignored everywhere except Browser Setup.
+    Dropped,
 }
 
 impl ActivationState {
@@ -42,8 +44,13 @@ impl ActivationState {
         matches!(self, ActivationState::Active)
     }
 
-    /// True when the user should be nudged. `Skipped` is deliberately excluded —
-    /// declining once must not produce a prompt on every launch.
+    /// True when the user dropped this browser from PilPod.
+    pub fn is_dropped(self) -> bool {
+        matches!(self, ActivationState::Dropped)
+    }
+
+    /// True when the user should be nudged. `Skipped` and `Dropped` are deliberately
+    /// excluded — declining or dropping must not produce a prompt on every launch.
     pub fn needs_attention(self) -> bool {
         matches!(self, ActivationState::Inactive | ActivationState::Revoked)
     }
@@ -63,6 +70,10 @@ pub enum ActivationEvent {
     SetupCancelled,
     /// User pressed "Skip for now".
     SkipRequested,
+    /// User dropped this browser from PilPod (applies to any browser).
+    DropRequested,
+    /// User restored a previously dropped browser from Browser Setup.
+    RestoreRequested,
     /// Dev-lab / "start over": forget everything about this browser.
     Reset,
 }
@@ -70,22 +81,33 @@ pub enum ActivationEvent {
 /// Total transition function. Unknown combinations return `state` unchanged.
 ///
 /// Design rules encoded here:
-/// 1. `HandshakeVerified` always wins — reality beats bookkeeping.
-/// 2. `SetupStarted` never *downgrades* an `Active` browser (re-reading the
+/// 1. `DropRequested` works from anywhere, and `Dropped` is sticky: only
+///    `RestoreRequested` or `Reset` can leave it — even `HandshakeVerified` is
+///    ignored while a browser is dropped.
+/// 2. Outside `Dropped`, `HandshakeVerified` always wins — reality beats bookkeeping.
+/// 3. `SetupStarted` never *downgrades* an `Active` browser (re-reading the
 ///    guide on a working browser must not lock its dashboard row).
-/// 3. Only `Active` can become `Revoked`, and only once the grace window expires.
+/// 4. Only `Active` can become `Revoked`, and only once the grace window expires.
 pub fn advance(state: ActivationState, event: ActivationEvent) -> ActivationState {
     use ActivationEvent as E;
     use ActivationState as S;
 
     match (state, event) {
-        // Reality beats bookkeeping: verification activates from anywhere.
+        // Drop applies to any browser and is sticky until explicit restore/reset.
+        (_, E::DropRequested) => S::Dropped,
+        (S::Dropped, E::RestoreRequested | E::Reset) => S::Inactive,
+        (S::Dropped, _) => S::Dropped,
+
+        // Restoring a browser that is not dropped is a no-op.
+        (other, E::RestoreRequested) => other,
+
+        // Reality beats bookkeeping: verification activates from anywhere non-dropped.
         (_, E::HandshakeVerified) => S::Active,
 
         // Reset returns to the pristine state from anywhere.
         (_, E::Reset) => S::Inactive,
 
-        // Entering setup — but never demote a working browser (rule 2).
+        // Entering setup — but never demote a working browser (rule 3).
         (S::Active, E::SetupStarted) => S::Active,
         (_, E::SetupStarted) => S::SetupPending,
 
@@ -109,21 +131,24 @@ mod tests {
     use super::ActivationState as S;
     use super::*;
 
-    const ALL_STATES: [S; 5] = [
+    const ALL_STATES: [S; 6] = [
         S::Inactive,
         S::SetupPending,
         S::Active,
         S::Revoked,
         S::Skipped,
+        S::Dropped,
     ];
 
-    const ALL_EVENTS: [E; 7] = [
+    const ALL_EVENTS: [E; 9] = [
         E::SetupStarted,
         E::HandshakeVerified,
         E::ExtensionLost { grace_expired: true },
         E::ExtensionLost { grace_expired: false },
         E::SetupCancelled,
         E::SkipRequested,
+        E::DropRequested,
+        E::RestoreRequested,
         E::Reset,
     ];
 
@@ -137,6 +162,8 @@ mod tests {
             (S::Inactive, E::HandshakeVerified, S::Active),
             (S::Inactive, E::SetupCancelled, S::Inactive),
             (S::Inactive, E::SkipRequested, S::Skipped),
+            (S::Inactive, E::DropRequested, S::Dropped),
+            (S::Inactive, E::RestoreRequested, S::Inactive),
             (S::Inactive, E::Reset, S::Inactive),
             (S::Inactive, E::ExtensionLost { grace_expired: true }, S::Inactive),
             // ── from SetupPending ───────────────────────────────────────────
@@ -144,6 +171,8 @@ mod tests {
             (S::SetupPending, E::HandshakeVerified, S::Active),
             (S::SetupPending, E::SetupCancelled, S::Inactive),
             (S::SetupPending, E::SkipRequested, S::Skipped),
+            (S::SetupPending, E::DropRequested, S::Dropped),
+            (S::SetupPending, E::RestoreRequested, S::SetupPending),
             (S::SetupPending, E::Reset, S::Inactive),
             (S::SetupPending, E::ExtensionLost { grace_expired: true }, S::SetupPending),
             // ── from Active ─────────────────────────────────────────────────
@@ -151,6 +180,8 @@ mod tests {
             (S::Active, E::HandshakeVerified, S::Active),
             (S::Active, E::SetupCancelled, S::Active),
             (S::Active, E::SkipRequested, S::Active), // no downgrade
+            (S::Active, E::DropRequested, S::Dropped), // dropping works on active browsers too
+            (S::Active, E::RestoreRequested, S::Active),
             (S::Active, E::Reset, S::Inactive),
             (S::Active, E::ExtensionLost { grace_expired: false }, S::Active),
             (S::Active, E::ExtensionLost { grace_expired: true }, S::Revoked),
@@ -159,6 +190,8 @@ mod tests {
             (S::Revoked, E::HandshakeVerified, S::Active), // reconnect heals
             (S::Revoked, E::SetupCancelled, S::Revoked),
             (S::Revoked, E::SkipRequested, S::Skipped),
+            (S::Revoked, E::DropRequested, S::Dropped),
+            (S::Revoked, E::RestoreRequested, S::Revoked),
             (S::Revoked, E::Reset, S::Inactive),
             (S::Revoked, E::ExtensionLost { grace_expired: true }, S::Revoked),
             // ── from Skipped ────────────────────────────────────────────────
@@ -166,8 +199,19 @@ mod tests {
             (S::Skipped, E::HandshakeVerified, S::Active),
             (S::Skipped, E::SetupCancelled, S::Skipped),
             (S::Skipped, E::SkipRequested, S::Skipped),
+            (S::Skipped, E::DropRequested, S::Dropped),
+            (S::Skipped, E::RestoreRequested, S::Skipped),
             (S::Skipped, E::Reset, S::Inactive),
             (S::Skipped, E::ExtensionLost { grace_expired: true }, S::Skipped),
+            // ── from Dropped ────────────────────────────────────────────────
+            (S::Dropped, E::SetupStarted, S::Dropped),
+            (S::Dropped, E::HandshakeVerified, S::Dropped), // sticky — ignores traffic
+            (S::Dropped, E::SetupCancelled, S::Dropped),
+            (S::Dropped, E::SkipRequested, S::Dropped),
+            (S::Dropped, E::DropRequested, S::Dropped),
+            (S::Dropped, E::RestoreRequested, S::Inactive),
+            (S::Dropped, E::Reset, S::Inactive),
+            (S::Dropped, E::ExtensionLost { grace_expired: true }, S::Dropped),
         ];
 
         for &(from, event, want) in expected {
@@ -176,6 +220,25 @@ mod tests {
                 want,
                 "advance({from:?}, {event:?}) should be {want:?}"
             );
+        }
+    }
+
+    #[test]
+    fn dropped_ignores_handshake_and_every_non_restore_event() {
+        for event in ALL_EVENTS {
+            let next = advance(S::Dropped, event);
+            if matches!(event, E::RestoreRequested | E::Reset) {
+                assert_eq!(next, S::Inactive, "{event:?} should leave Dropped");
+            } else {
+                assert_eq!(next, S::Dropped, "{event:?} must not leave Dropped");
+            }
+        }
+    }
+
+    #[test]
+    fn drop_works_from_every_state() {
+        for state in ALL_STATES {
+            assert_eq!(advance(state, E::DropRequested), S::Dropped);
         }
     }
 
@@ -241,10 +304,15 @@ mod tests {
         for s in ALL_STATES.iter().copied().filter(|s| *s != S::Active) {
             assert!(!s.is_active(), "{s:?}");
         }
+        assert!(S::Dropped.is_dropped());
+        for s in ALL_STATES.iter().copied().filter(|s| *s != S::Dropped) {
+            assert!(!s.is_dropped(), "{s:?}");
+        }
         assert!(S::Inactive.needs_attention());
         assert!(S::Revoked.needs_attention());
-        // Skipped must never re-prompt — that is the whole point of the state.
+        // Skipped and Dropped must never re-prompt.
         assert!(!S::Skipped.needs_attention());
+        assert!(!S::Dropped.needs_attention());
         assert!(!S::Active.needs_attention());
         assert!(!S::SetupPending.needs_attention());
     }
@@ -254,8 +322,11 @@ mod tests {
         let json = serde_json::to_string(&S::SetupPending).unwrap();
         assert_eq!(json, "\"setupPending\"");
         assert_eq!(serde_json::to_string(&S::Inactive).unwrap(), "\"inactive\"");
+        assert_eq!(serde_json::to_string(&S::Dropped).unwrap(), "\"dropped\"");
         let back: S = serde_json::from_str("\"revoked\"").unwrap();
         assert_eq!(back, S::Revoked);
+        let dropped: S = serde_json::from_str("\"dropped\"").unwrap();
+        assert_eq!(dropped, S::Dropped);
     }
 
     #[test]

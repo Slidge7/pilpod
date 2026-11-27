@@ -72,13 +72,15 @@ export type BrowserWindowInfo = {
  * - `active`       — verified via the bridge; the only state that unlocks features
  * - `revoked`      — was active, extension has since gone missing
  * - `skipped`      — user declined; locked, but never prompted again
+ * - `dropped`      — user dropped this browser; ignored everywhere except Browser Setup
  */
 export type ActivationState =
   | "inactive"
   | "setupPending"
   | "active"
   | "revoked"
-  | "skipped";
+  | "skipped"
+  | "dropped";
 
 export type DetectedBrowser = {
   id: string;

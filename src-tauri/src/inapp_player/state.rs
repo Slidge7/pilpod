@@ -1,22 +1,15 @@
 //! In-app player state — pure data, no Tauri, no locks.
 //!
-//! The agent injected into the player webview reports the same information the
-//! companion extension reports for a browser tab. This module holds the last
-//! report and maps it onto the *existing* `BrowserTab` / `TabMedia` shapes so
-//! the whole desktop UI (media cards, seek bar, volume, playlist card) drives
-//! the in-app player without knowing it exists.
+//! Holds the last report from the player webview (injected agent or local
+//! YouTube stage) and projects it to [`InAppMediaDto`](super::dto::InAppMediaDto)
+//! over `inapp://media`. The player is never represented as a `DetectedBrowser`.
 
-use crate::browser_dto::{BrowserTab, TabMedia, DetectedBrowser, windows_for_tabs};
-
-/// Synthetic `browserId` for the in-app player. Never collides with the
-/// extension's UUIDs, and `browser_media_control` routes on it.
+/// Synthetic `browserId` for routing `browser_media_control` commands to the
+/// in-app player. Never appears in `browsers://update`.
 pub const INAPP_BROWSER_ID: &str = "pilpod-inapp";
-/// The player window hosts exactly one "tab"; ids are constants.
+/// The player window hosts one synthetic media target; ids are constants.
 pub const INAPP_TAB_ID: i64 = 1;
 pub const INAPP_WINDOW_ID: i64 = 1;
-pub const INAPP_DISPLAY_NAME: &str = "PilPod Player";
-/// `osBrowserId` used for icon/metadata lookups on the frontend.
-pub const INAPP_OS_ID: &str = "pilpod";
 
 /// Last known state of the page inside the player webview.
 #[derive(Debug, Clone, PartialEq)]
@@ -158,98 +151,6 @@ impl InAppSession {
         let drifted = (self.tab_volume - volume).abs() > 1.0 || self.tab_muted != muted;
         drifted.then_some((volume, muted))
     }
-
-    /// Everything that changes the *look* of the UI except playback position.
-    /// Position moves constantly while playing and is emitted on a throttle;
-    /// anything in this signature is emitted immediately.
-    pub fn state_sig(&self) -> (String, String, String, u64, bool, bool, bool, bool) {
-        (
-            self.url.clone(),
-            self.playback_state.clone(),
-            format!("{}\u{1}{}\u{1}{}", self.media_title, self.artist, self.artwork_url),
-            self.duration.to_bits(),
-            self.tab_muted,
-            self.can_seek,
-            self.in_pip,
-            self.has_media,
-        )
-    }
-
-    pub fn is_playing(&self) -> bool {
-        self.playback_state == "playing"
-    }
-
-    /// Map onto the extension-shaped tab the rest of PilPod consumes.
-    pub fn to_tab(&self) -> BrowserTab {
-        let title = if self.page_title.is_empty() {
-            self.media_title.clone()
-        } else {
-            self.page_title.clone()
-        };
-        BrowserTab {
-            tab_id: INAPP_TAB_ID,
-            window_id: INAPP_WINDOW_ID,
-            url: self.url.clone(),
-            title,
-            favicon_url: String::new(),
-            tab_state: "complete".into(),
-            active: true,
-            window_focused: false,
-            audible: self.is_playing() && !self.tab_muted,
-            muted: self.tab_muted,
-            pinned: false,
-            index: 0,
-            media: self.has_media.then(|| TabMedia {
-                playback_state: self.playback_state.clone(),
-                title: self.media_title.clone(),
-                artist: self.artist.clone(),
-                album: self.album.clone(),
-                artwork_url: self.artwork_url.clone(),
-                duration: self.duration,
-                current_time: self.current_time,
-                page_visible: true,
-                user_idle_ms: 0,
-                document_state: "complete".into(),
-                tab_volume: self.tab_volume,
-                tab_muted: self.tab_muted,
-                can_seek: self.can_seek,
-                can_pip: self.can_pip,
-                // PilPod owns sequencing — never the page.
-                can_next: false,
-                can_prev: false,
-                in_pip: self.in_pip,
-                video_id: String::new(),
-                channel_id: String::new(),
-                channel_name: String::new(),
-            }),
-            browser_id: INAPP_BROWSER_ID.into(),
-        }
-    }
-
-    /// The player as a one-tab "browser" row for `browsers://update`.
-    pub fn to_detected_browser(&self) -> DetectedBrowser {
-        let tabs = vec![self.to_tab()];
-        DetectedBrowser {
-            id: INAPP_BROWSER_ID.into(),
-            os_browser_id: INAPP_OS_ID.into(),
-            display_name: INAPP_DISPLAY_NAME.into(),
-            profile_label: None,
-            running: true,
-            // The in-app player has no extension to install or lose — it is
-            // connected for as long as the session exists, and must never be
-            // gated behind extension setup.
-            extension_installed: true,
-            activation_state: crate::extension_setup::ActivationState::Active,
-            extension_connected: true,
-            tab_count: 1,
-            windows: windows_for_tabs(&tabs),
-            tabs,
-            last_sync_secs: Some(0),
-            extension_reconnecting: false,
-            icon_url: None,
-            profile: None,
-        }
-    }
 }
 
 #[cfg(test)]
@@ -269,37 +170,6 @@ mod tests {
             has_media: true,
             ..Default::default()
         }
-    }
-
-    #[test]
-    fn maps_to_a_tab_the_ui_understands() {
-        let tab = playing().to_tab();
-        assert_eq!(tab.browser_id, INAPP_BROWSER_ID);
-        assert_eq!(tab.tab_id, INAPP_TAB_ID);
-        assert!(tab.audible);
-        let media = tab.media.expect("media present");
-        assert_eq!(media.playback_state, "playing");
-        assert_eq!(media.current_time, 12.0);
-        // Sequencing stays with PilPod.
-        assert!(!media.can_next && !media.can_prev);
-    }
-
-    #[test]
-    fn no_media_element_means_no_media_block() {
-        let s = InAppSession::opening("https://example.test/");
-        let tab = s.to_tab();
-        assert!(tab.media.is_none());
-        assert!(!tab.audible);
-    }
-
-    #[test]
-    fn progress_alone_does_not_change_the_state_signature() {
-        let a = playing();
-        let mut b = a.clone();
-        b.current_time = 99.0;
-        assert_eq!(a.state_sig(), b.state_sig());
-        b.playback_state = "paused".into();
-        assert_ne!(a.state_sig(), b.state_sig());
     }
 
     #[test]
@@ -340,15 +210,5 @@ mod tests {
         next.has_media = true;
         next.tab_volume = 55.0;
         assert_eq!(next.take_audio_fix(), None);
-    }
-
-    #[test]
-    fn detected_browser_row_has_exactly_one_tab() {
-        let row = playing().to_detected_browser();
-        assert_eq!(row.id, INAPP_BROWSER_ID);
-        assert_eq!(row.tab_count, 1);
-        assert_eq!(row.tabs.len(), 1);
-        assert_eq!(row.windows.len(), 1);
-        assert!(row.extension_connected);
     }
 }

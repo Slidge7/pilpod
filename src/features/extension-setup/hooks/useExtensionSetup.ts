@@ -28,6 +28,8 @@ export type ExtensionSetupApi = {
   connect: (browserId: string) => Promise<ConnectOutcome | null>;
   openExtensionsPage: (browserId: string) => Promise<boolean>;
   skip: (browserId: string) => Promise<void>;
+  drop: (browserId: string) => Promise<void>;
+  restore: (browserId: string) => Promise<void>;
   cancel: (browserId: string) => Promise<void>;
   setDismissed: (dismissed: boolean) => Promise<void>;
   copyStoreUrl: () => Promise<boolean>;
@@ -189,6 +191,12 @@ export function useExtensionSetup(
       run(SETUP_COMMANDS.openExtensionsPage, { browserId }),
     skip: async (browserId) => {
       await run(SETUP_COMMANDS.skip, { browserId });
+    },
+    drop: async (browserId) => {
+      await run(SETUP_COMMANDS.drop, { browserId });
+    },
+    restore: async (browserId) => {
+      await run(SETUP_COMMANDS.restore, { browserId });
     },
     cancel: async (browserId) => {
       await run(SETUP_COMMANDS.cancel, { browserId });

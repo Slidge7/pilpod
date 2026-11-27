@@ -105,6 +105,10 @@ impl ActivationStore {
         self.state_of(browser_id).is_active()
     }
 
+    pub fn is_dropped(&self, browser_id: &str) -> bool {
+        self.state_of(browser_id).is_dropped()
+    }
+
     pub fn data(&self) -> &ActivationData {
         &self.data
     }
@@ -142,7 +146,9 @@ impl ActivationStore {
         let before = record.state;
         let after = advance(before, event);
 
-        if matches!(event, ActivationEvent::HandshakeVerified) {
+        // Only record handshake timestamps when the browser actually activated
+        // (or stayed active). A dropped browser ignores handshakes completely.
+        if matches!(event, ActivationEvent::HandshakeVerified) && after == ActivationState::Active {
             record.last_verified_at = Some(now_ms);
             if record.first_activated_at.is_none() {
                 record.first_activated_at = Some(now_ms);
@@ -578,5 +584,36 @@ mod tests {
         let json = serde_json::to_string(&rec).unwrap();
         assert!(json.contains("\"firstActivatedAt\":42"), "{json}");
         assert!(!json.contains("lastVerifiedAt"), "{json}");
+    }
+
+    #[test]
+    fn drop_and_restore_persist_and_ignore_handshakes_while_dropped() {
+        let dir = scratch("drop-restore");
+        let path = dir.join(FILE_NAME);
+        let legacy = dir.join(LEGACY_FILE_NAME);
+
+        let mut store = ActivationStore::new(ActivationData::default(), path.clone());
+        assert!(store.apply("chrome", E::HandshakeVerified, 1_000));
+        assert!(store.apply("chrome", E::DropRequested, 2_000));
+        assert!(store.is_dropped("chrome"));
+        assert!(!store.is_active("chrome"));
+
+        // Handshakes while dropped are no-ops and do not touch timestamps.
+        assert!(!store.apply("chrome", E::HandshakeVerified, 9_000));
+        assert_eq!(store.record_of("chrome").unwrap().last_verified_at, Some(1_000));
+
+        // Persists across reload.
+        let mut reloaded = load_from(&path, &legacy);
+        assert!(reloaded.is_dropped("chrome"));
+
+        // Restore moves back to Inactive, preserving first_activated_at.
+        assert!(reloaded.apply("chrome", E::RestoreRequested, 10_000));
+        assert!(!reloaded.is_dropped("chrome"));
+        assert_eq!(reloaded.state_of("chrome"), S::Inactive);
+        assert_eq!(reloaded.record_of("chrome").unwrap().first_activated_at, Some(1_000));
+
+        // Now a handshake activates it again.
+        assert!(reloaded.apply("chrome", E::HandshakeVerified, 11_000));
+        assert!(reloaded.is_active("chrome"));
     }
 }

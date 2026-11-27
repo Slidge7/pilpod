@@ -18,6 +18,8 @@ export interface InAppMedia {
   volume: number;
   muted: boolean;
   canSeek: boolean;
+  canPip?: boolean;
+  inPip?: boolean;
 }
 
 export const INAPP_MEDIA_EVENT = "inapp://media";
@@ -35,6 +37,8 @@ export const IDLE_MEDIA: InAppMedia = {
   volume: 100,
   muted: false,
   canSeek: false,
+  canPip: false,
+  inPip: false,
 };
 
 /** Webview label of the playlist UI surface (mirrors `window::UI_LABEL`). */

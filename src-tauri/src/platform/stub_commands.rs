@@ -229,6 +229,8 @@ pub fn inapp_get_media() -> serde_json::Value {
         "volume": 100.0,
         "muted": false,
         "canSeek": false,
+        "canPip": false,
+        "inPip": false,
     })
 }
 
@@ -280,6 +282,16 @@ pub fn extension_setup_open_extensions_page(_browser_id: String) -> Result<Strin
 
 #[tauri::command]
 pub fn extension_setup_skip(_browser_id: String) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn extension_setup_drop(_browser_id: String) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[tauri::command]
+pub fn extension_setup_restore(_browser_id: String) -> Result<bool, String> {
     Ok(false)
 }
 

@@ -281,10 +281,17 @@ pub fn merge_detected_and_slots(
     let detected_by_id: HashMap<&str, &DetectedBrowserInfo> =
         detected.iter().map(|d| (d.id.as_str(), d)).collect();
 
+    // Dropped browsers never appear in the dashboard / dock / Sky / Space feed
+    // (or in OtherBrowserProfiles). Keep only non-dropped profile entries.
+    profiles.retain(|os_id, _| !activation.is_dropped(os_id));
+
     let mut slots_per_os: HashMap<String, usize> = HashMap::new();
     for slot in slots.values() {
         // Phase 3: PID-verified binding wins over the self-reported name.
         let os_id = slot.effective_os_id();
+        if activation.is_dropped(&os_id) {
+            continue;
+        }
         *slots_per_os.entry(os_id).or_insert(0) += 1;
     }
 
@@ -293,8 +300,12 @@ pub fn merge_detected_and_slots(
     // profile list agrees with the rows.
     let mut slot_ids_per_os: HashMap<String, Vec<&str>> = HashMap::new();
     for slot in slots.values() {
+        let os_id = slot.effective_os_id();
+        if activation.is_dropped(&os_id) {
+            continue;
+        }
         slot_ids_per_os
-            .entry(slot.effective_os_id())
+            .entry(os_id)
             .or_default()
             .push(slot.browser_id.as_str());
     }
@@ -314,9 +325,12 @@ pub fn merge_detected_and_slots(
     // Row id → position of its profile in the browser's own order.
     let mut profile_rank: HashMap<String, usize> = HashMap::new();
 
-    // Pass B: one row per extension profile slot.
+    // Pass B: one row per extension profile slot (excluding dropped browsers).
     for slot in slots.values() {
         let os_id = slot.effective_os_id();
+        if activation.is_dropped(&os_id) {
+            continue;
+        }
         os_ids_with_slots.insert(os_id.clone());
 
         let os_info = detected_by_id.get(os_id.as_str());
@@ -390,9 +404,9 @@ pub fn merge_detected_and_slots(
             ))
     });
 
-    // Pass A: OS-detected browsers with no extension slot yet.
+    // Pass A: OS-detected browsers with no extension slot yet (excluding dropped).
     for d in detected {
-        if os_ids_with_slots.contains(&d.id) {
+        if activation.is_dropped(&d.id) || os_ids_with_slots.contains(&d.id) {
             continue;
         }
         result.push(DetectedBrowser {
@@ -461,7 +475,7 @@ pub fn build_browsers_payload(
     let ws_connected = ws_connected_ids(ws_connections);
     let mut browser_profiles = crate::browser_profiles::snapshot();
 
-    let mut browsers = merge_detected_and_slots(
+    let browsers = merge_detected_and_slots(
         &detected_list,
         &slots_map,
         &store,
@@ -471,15 +485,19 @@ pub fn build_browsers_payload(
         &mut browser_profiles,
     );
 
-    // The in-app player is a one-tab media source of its own. Appending it here
-    // (and nowhere else) is what makes the whole dashboard control it without
-    // knowing it is not a browser. No session ⇒ nothing appended.
-    if let Some(row) = crate::inapp_player::detected_browser_row() {
-        browsers.push(row);
-    }
+    // The in-app playlist player is deliberately NOT appended here: it is not a
+    // browser and must never appear in the dock, Sky, Space, history, or browser
+    // counts. Surfaces that control it subscribe directly to `inapp://media`.
 
     #[cfg(windows)]
-    let browser_audio = crate::browser_audio::browser_audio_for_slots(&slots_map);
+    let browser_audio = {
+        let active_slots: HashMap<String, BrowserSlot> = slots_map
+            .iter()
+            .filter(|(_, s)| !activation.is_dropped(&s.effective_os_id()))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        crate::browser_audio::browser_audio_for_slots(&active_slots)
+    };
     #[cfg(not(windows))]
     let browser_audio = std::collections::HashMap::new();
 
@@ -619,7 +637,12 @@ pub fn spawn_detector(
         .spawn(move || {
             // Emit once immediately so the frontend has data right away.
             let initial = build_detected_browsers();
-            let initial_ids: Vec<String> = initial.iter().map(|d| d.id.clone()).collect();
+            let initial_activation = crate::extension_setup::snapshot_from_app(&app);
+            let initial_ids: Vec<String> = initial
+                .iter()
+                .filter(|d| !initial_activation.is_dropped(&d.id))
+                .map(|d| d.id.clone())
+                .collect();
             {
                 let mut lock = detected.lock().unwrap_or_else(|e| e.into_inner());
                 *lock = initial;
@@ -686,19 +709,26 @@ pub fn spawn_detector(
                 let revoked = sweep_revocations(&app, &detected, &slots, &mut silent_since, now);
 
                 // Profile identity (names, avatars, which companion is where).
-                // One `stat` per file when nothing changed on disk.
+                // One `stat` per file when nothing changed on disk. Dropped
+                // browsers are excluded so PilPod stops reading their disk files.
                 let profiles_changed = {
+                    let activation = crate::extension_setup::snapshot_from_app(&app);
                     let mut os_ids: Vec<String> = detected
                         .lock()
                         .unwrap_or_else(|e| e.into_inner())
                         .iter()
+                        .filter(|d| !activation.is_dropped(&d.id))
                         .map(|d| d.id.clone())
                         .collect();
                     let map = slots.lock().unwrap_or_else(|e| e.into_inner());
-                    let live: HashSet<String> = map.keys().cloned().collect();
+                    let live: HashSet<String> = map
+                        .iter()
+                        .filter(|(_, s)| !activation.is_dropped(&s.effective_os_id()))
+                        .map(|(k, _)| k.clone())
+                        .collect();
                     for s in map.values() {
                         let id = s.effective_os_id();
-                        if !os_ids.contains(&id) {
+                        if !activation.is_dropped(&id) && !os_ids.contains(&id) {
                             os_ids.push(id);
                         }
                     }
@@ -1088,5 +1118,62 @@ mod tests {
         assert_eq!(row.os_browser_id, "vivaldi");
         // No OS info: falls back to the reported name for display, assumed running.
         assert!(row.running);
+    }
+
+    #[test]
+    fn dropped_browsers_are_omitted_from_rows_and_profiles() {
+        use crate::browser_profiles::ProfileCompanion::Installed;
+        use crate::extension_setup::ActivationState;
+
+        let mut profiles: crate::browser_profiles::ProfilesByBrowser = HashMap::from([
+            (
+                "chrome".to_string(),
+                vec![disk_profile("Default", "Main", Installed, Some("uuid-c"))],
+            ),
+            (
+                "brave".to_string(),
+                vec![disk_profile("Default", "Work", Installed, Some("uuid-b"))],
+            ),
+            (
+                "firefox".to_string(),
+                vec![disk_profile("default-release", "Main", Installed, None)],
+            ),
+        ]);
+        let map: HashMap<String, BrowserSlot> = [
+            slot("uuid-c", "Chrome", Some("chrome")),
+            slot("uuid-b", "Chrome", Some("brave")),
+        ]
+        .into_iter()
+        .map(|s| (s.browser_id.clone(), s))
+        .collect();
+        let snap = activation(&[
+            ("chrome", ActivationState::Dropped),
+            ("brave", ActivationState::Active),
+            ("firefox", ActivationState::Dropped),
+        ]);
+
+        let rows = merge_detected_and_slots(
+            &[
+                detected("chrome", "Google Chrome", true),
+                detected("brave", "Brave", true),
+                detected("firefox", "Mozilla Firefox", true),
+                detected("msedge", "Microsoft Edge", false),
+            ],
+            &map,
+            &ExtensionInstalledStore::default(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &snap,
+            &mut profiles,
+        );
+
+        let os_ids: Vec<&str> = rows.iter().map(|r| r.os_browser_id.as_str()).collect();
+        assert!(!os_ids.contains(&"chrome"), "dropped slotted browser must be hidden");
+        assert!(!os_ids.contains(&"firefox"), "dropped placeholder browser must be hidden");
+        assert!(os_ids.contains(&"brave"));
+        assert!(os_ids.contains(&"msedge"));
+        assert!(!profiles.contains_key("chrome"));
+        assert!(!profiles.contains_key("firefox"));
+        assert!(profiles.contains_key("brave"));
     }
 }

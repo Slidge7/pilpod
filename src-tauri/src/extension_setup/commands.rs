@@ -8,13 +8,17 @@
 //! Windows-only: every command needs a real browser to launch, and browser
 //! detection is Win32. The module is registered from `app/handlers.rs`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use tauri::State;
+use tauri::{AppHandle, State};
 
-use crate::browser_detector::DetectedBrowsersState;
+use crate::browser_bridge::connections::{kill_ws_connection, WsConnectionMap};
+use crate::browser_detector::{
+    emit_browsers_to_ui, DetectedBrowsersState, ExtensionInstalledState, ReconnectingBrowsersState,
+};
+use crate::browser_tabs::{BrowserCommandsQueue, BrowserSlotsMap};
 
 use super::install_probe::{self, CompanionInstall};
 use super::launcher::{BrowserOps, SystemOps};
@@ -86,7 +90,10 @@ pub fn invalidate_disk_scan_cache() {
 /// `CreateToolhelp32Snapshot` over every process on the machine and resolves an
 /// image path per PID; running it again here duplicated work the detector had
 /// already done, on a command the UI could call many times a second.
-fn collect_facts(detected: &DetectedBrowsersState) -> Vec<BrowserFacts> {
+fn collect_facts(
+    detected: &DetectedBrowsersState,
+    dropped: &HashSet<String>,
+) -> Vec<BrowserFacts> {
     let cached = detected
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -94,12 +101,20 @@ fn collect_facts(detected: &DetectedBrowsersState) -> Vec<BrowserFacts> {
 
     cached
         .into_iter()
-        .map(|d| BrowserFacts {
-            icon_url: crate::browser_icon::data_url_for_browser(&d.id),
-            companion: companion_cached(&d.id),
-            id: d.id,
-            display_name: d.display_name,
-            running: d.running,
+        .map(|d| {
+            // Never read disk profile/preferences files for a dropped browser.
+            let companion = if dropped.contains(&d.id) {
+                None
+            } else {
+                companion_cached(&d.id)
+            };
+            BrowserFacts {
+                icon_url: crate::browser_icon::data_url_for_browser(&d.id),
+                companion,
+                id: d.id,
+                display_name: d.display_name,
+                running: d.running,
+            }
         })
         .collect()
 }
@@ -115,7 +130,16 @@ pub fn extension_setup_overview(
     state: State<'_, ActivationStoreHandle>,
     detected: State<'_, DetectedBrowsersState>,
 ) -> Result<SetupOverview, String> {
-    let facts = collect_facts(&detected);
+    let dropped: HashSet<String> = with_store(&state, |store| {
+        store
+            .data()
+            .browsers
+            .iter()
+            .filter(|(_, rec)| rec.state.is_dropped())
+            .map(|(id, _)| id.clone())
+            .collect()
+    })?;
+    let facts = collect_facts(&detected, &dropped);
     with_store(&state, |store| {
         service::build_overview(&facts, store, &SystemOps)
     })
@@ -192,6 +216,104 @@ pub fn extension_setup_skip(
     with_store(&state, |store| {
         service::skip_browser(store, &browser_id, now_ms())
     })
+}
+
+/// Drop any browser from PilPod: stop reading from it immediately, close live
+/// bridge sessions, evict cached slots/profiles, and remove it from every view
+/// except Browser Setup.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn extension_setup_drop(
+    app: AppHandle,
+    state: State<'_, ActivationStoreHandle>,
+    detected: State<'_, DetectedBrowsersState>,
+    slots: State<'_, BrowserSlotsMap>,
+    commands: State<'_, BrowserCommandsQueue>,
+    ext_store: State<'_, ExtensionInstalledState>,
+    reconnecting: State<'_, ReconnectingBrowsersState>,
+    ws_connections: State<'_, WsConnectionMap>,
+    browser_id: String,
+) -> Result<bool, String> {
+    let changed = with_store(&state, |store| {
+        service::drop_browser(store, &browser_id, now_ms())
+    })?;
+    invalidate_disk_scan_cache();
+
+    // Evict any live slots belonging to this OS browser, kill their sockets,
+    // clear pending commands/reconnecting flags, and stop any active playlist
+    // session running on them.
+    let evicted_slot_ids: Vec<String> = {
+        let mut map = slots.lock().unwrap_or_else(|e| e.into_inner());
+        let ids: Vec<String> = map
+            .iter()
+            .filter(|(_, s)| s.effective_os_id() == browser_id)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in &ids {
+            map.remove(id);
+        }
+        ids
+    };
+
+    for slot_id in &evicted_slot_ids {
+        kill_ws_connection(&ws_connections, slot_id);
+    }
+    if !evicted_slot_ids.is_empty() {
+        if let Ok(mut set) = reconnecting.lock() {
+            for slot_id in &evicted_slot_ids {
+                set.remove(slot_id);
+            }
+        }
+        if let Ok(mut q) = commands.lock() {
+            for slot_id in &evicted_slot_ids {
+                q.remove(slot_id);
+            }
+        }
+        crate::playlist_player::stop_for_browser_ids(&app, &evicted_slot_ids);
+    }
+
+    crate::browser_profiles::evict(&browser_id);
+    emit_browsers_to_ui(
+        &app,
+        &detected,
+        &slots,
+        &ext_store,
+        &reconnecting,
+        &ws_connections,
+    );
+    Ok(changed)
+}
+
+/// Restore a previously dropped browser so PilPod resumes reading from it and
+/// shows it across the main page, dock, Sky, and Space again.
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub fn extension_setup_restore(
+    app: AppHandle,
+    state: State<'_, ActivationStoreHandle>,
+    detected: State<'_, DetectedBrowsersState>,
+    slots: State<'_, BrowserSlotsMap>,
+    ext_store: State<'_, ExtensionInstalledState>,
+    reconnecting: State<'_, ReconnectingBrowsersState>,
+    ws_connections: State<'_, WsConnectionMap>,
+    browser_id: String,
+) -> Result<bool, String> {
+    let changed = with_store(&state, |store| {
+        service::restore_browser(store, &browser_id, now_ms())
+    })?;
+    invalidate_disk_scan_cache();
+    if changed {
+        crate::browser_profiles::refresh_one(&browser_id, &HashSet::new());
+        emit_browsers_to_ui(
+            &app,
+            &detected,
+            &slots,
+            &ext_store,
+            &reconnecting,
+            &ws_connections,
+        );
+    }
+    Ok(changed)
 }
 
 /// User backed out of the guide without installing.
@@ -276,14 +398,30 @@ fn plans_for(picks: &[InstallPick]) -> Vec<BrowserPlan> {
         .collect()
 }
 
-/// Every detected browser with its profiles, for the install picker.
+/// Every non-dropped detected browser with its profiles, for the install picker.
 /// Browsers that can install the companion first, then by name.
 #[tauri::command]
-pub fn extension_install_targets(detected: State<'_, DetectedBrowsersState>) -> Vec<InstallTarget> {
+pub fn extension_install_targets(
+    state: State<'_, ActivationStoreHandle>,
+    detected: State<'_, DetectedBrowsersState>,
+) -> Vec<InstallTarget> {
+    let dropped: HashSet<String> = state
+        .lock()
+        .map(|store| {
+            store
+                .data()
+                .browsers
+                .iter()
+                .filter(|(_, rec)| rec.state.is_dropped())
+                .map(|(id, _)| id.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let snapshot = crate::browser_profiles::snapshot();
     let cached = detected.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let mut targets: Vec<InstallTarget> = cached
         .into_iter()
+        .filter(|d| !dropped.contains(&d.id))
         .map(|d| {
             let caps = caps_for(&d.id);
             InstallTarget {
@@ -320,9 +458,22 @@ pub fn extension_install_apply(
     picks: Vec<InstallPick>,
 ) -> Result<Vec<BrowserResult>, String> {
     invalidate_disk_scan_cache();
+    let dropped: HashSet<String> = with_store(&state, |store| {
+        store
+            .data()
+            .browsers
+            .iter()
+            .filter(|(_, rec)| rec.state.is_dropped())
+            .map(|(id, _)| id.clone())
+            .collect()
+    })?;
+    let active_picks: Vec<InstallPick> = picks
+        .into_iter()
+        .filter(|p| !dropped.contains(&p.os_browser_id))
+        .collect();
     let ops = SystemOps;
     let mut results = Vec::new();
-    for plan in plans_for(&picks) {
+    for plan in plans_for(&active_picks) {
         let os_id = plan.os_browser_id.clone();
         let exe = ops.resolve_exe(&os_id);
         let extensions_page = super::engine::engine_for(&os_id).and_then(|e| e.extensions_page);

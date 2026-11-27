@@ -30,6 +30,8 @@ pub enum SetupError {
     NoExtensionsPage(String),
     /// The process failed to spawn.
     LaunchFailed(String),
+    /// User dropped this browser from PilPod; restore it before setting up.
+    Dropped(String),
 }
 
 impl std::fmt::Display for SetupError {
@@ -42,6 +44,7 @@ impl std::fmt::Display for SetupError {
             }
             Self::NoExtensionsPage(id) => write!(f, "no extensions page known for {id}"),
             Self::LaunchFailed(msg) => write!(f, "{msg}"),
+            Self::Dropped(id) => write!(f, "{id} is dropped; restore it first"),
         }
     }
 }
@@ -208,8 +211,11 @@ pub fn build_gate_state(browser_ids: &[String], store: &ActivationStore) -> Setu
     }
 }
 
-/// 0 = act on me, 1 = in progress, 2 = done, 3 = skipped, 4 = can't help you.
+/// 0 = act on me, 1 = in progress, 2 = done, 3 = skipped, 4 = can't help you, 5 = dropped.
 fn sort_band(b: &BrowserSetupInfo) -> u8 {
+    if b.activation_state.is_dropped() {
+        return 5;
+    }
     if b.store_support == StoreSupport::Unsupported {
         return 4;
     }
@@ -218,6 +224,7 @@ fn sort_band(b: &BrowserSetupInfo) -> u8 {
         ActivationState::SetupPending => 1,
         ActivationState::Active => 2,
         ActivationState::Skipped => 3,
+        ActivationState::Dropped => 5,
     }
 }
 
@@ -233,6 +240,10 @@ pub fn open_store_listing(
     os_browser_id: &str,
     now_ms: u64,
 ) -> Result<String, SetupError> {
+    if store.is_dropped(os_browser_id) {
+        return Err(SetupError::Dropped(os_browser_id.to_string()));
+    }
+
     let info = engine::engine_for(os_browser_id)
         .ok_or_else(|| SetupError::UnknownBrowser(os_browser_id.to_string()))?;
 
@@ -291,6 +302,10 @@ pub fn connect_browser(
     companion: Option<&CompanionInstall>,
     now_ms: u64,
 ) -> Result<ConnectOutcome, SetupError> {
+    if store.is_dropped(os_browser_id) {
+        return Err(SetupError::Dropped(os_browser_id.to_string()));
+    }
+
     let Some(install) = companion else {
         let url = open_store_listing(ops, store, os_browser_id, now_ms)?;
         return Ok(ConnectOutcome {
@@ -354,6 +369,16 @@ pub fn open_extensions_page(
 /// "Skip for now" — locked, but never nagged about again.
 pub fn skip_browser(store: &mut ActivationStore, os_browser_id: &str, now_ms: u64) -> bool {
     store.apply(os_browser_id, ActivationEvent::SkipRequested, now_ms)
+}
+
+/// Drop any browser from PilPod: ignored everywhere except Browser Setup.
+pub fn drop_browser(store: &mut ActivationStore, os_browser_id: &str, now_ms: u64) -> bool {
+    store.apply(os_browser_id, ActivationEvent::DropRequested, now_ms)
+}
+
+/// Restore a dropped browser so PilPod reads from and lists it again.
+pub fn restore_browser(store: &mut ActivationStore, os_browser_id: &str, now_ms: u64) -> bool {
+    store.apply(os_browser_id, ActivationEvent::RestoreRequested, now_ms)
 }
 
 /// Back out of the guide without installing.
@@ -856,5 +881,58 @@ mod tests {
             SetupError::Unsupported("firefox".into()).to_string(),
             "firefox cannot install extensions from the Chrome Web Store"
         );
+        assert_eq!(
+            SetupError::Dropped("chrome".into()).to_string(),
+            "chrome is dropped; restore it first"
+        );
+    }
+
+    #[test]
+    fn drop_and_restore_work_on_any_browser_and_sort_last() {
+        let ops = MockOps::with_installed(&["chrome", "firefox", "msedge"]);
+        let mut st = store();
+        st.apply("chrome", ActivationEvent::HandshakeVerified, 1);
+
+        // Drop both an active Chromium browser and an unsupported Gecko browser.
+        assert!(drop_browser(&mut st, "chrome", 2));
+        assert!(drop_browser(&mut st, "firefox", 3));
+        assert!(st.is_dropped("chrome"));
+        assert!(st.is_dropped("firefox"));
+
+        let ov = build_overview(
+            &[
+                facts("chrome", "Google Chrome"),
+                facts("firefox", "Firefox"),
+                facts("msedge", "Edge"),
+            ],
+            &st,
+            &ops,
+        );
+        let ids: Vec<&str> = ov.browsers.iter().map(|b| b.id.as_str()).collect();
+        // msedge (inactive, band 0) first; dropped chrome & firefox last (band 5, alphabetical).
+        assert_eq!(ids, ["msedge", "chrome", "firefox"]);
+        assert!(!ov.any_active);
+        assert!(ov.needs_attention);
+
+        // Dropped browsers never raise attention or active in gate state either.
+        let gate = build_gate_state(&["chrome".into(), "firefox".into()], &st);
+        assert!(!gate.needs_attention);
+        assert!(!gate.any_active);
+        assert_eq!(gate.attention_count, 0);
+
+        // Setup actions reject dropped browsers until restored.
+        assert_eq!(
+            open_store_listing(&ops, &mut st, "chrome", 4).unwrap_err(),
+            SetupError::Dropped("chrome".into())
+        );
+        assert_eq!(
+            connect_browser(&ops, &mut st, "chrome", None, 5).unwrap_err(),
+            SetupError::Dropped("chrome".into())
+        );
+
+        // Restoring returns to Inactive.
+        assert!(restore_browser(&mut st, "chrome", 6));
+        assert_eq!(st.state_of("chrome"), ActivationState::Inactive);
+        assert!(!restore_browser(&mut st, "chrome", 7), "second restore is a no-op");
     }
 }

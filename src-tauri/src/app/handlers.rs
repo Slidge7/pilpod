@@ -103,6 +103,8 @@ macro_rules! pilpod_invoke_handler {
             setup_cmds::extension_setup_connect,
             setup_cmds::extension_setup_open_extensions_page,
             setup_cmds::extension_setup_skip,
+            setup_cmds::extension_setup_drop,
+            setup_cmds::extension_setup_restore,
             setup_cmds::extension_setup_cancel,
             setup_cmds::extension_setup_set_dismissed,
             setup_cmds::extension_setup_reset,

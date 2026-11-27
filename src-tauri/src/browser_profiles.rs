@@ -790,6 +790,42 @@ pub fn snapshot() -> ProfilesByBrowser {
     SNAPSHOT.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Remove a browser's cached profiles and avatar paths immediately (used when a
+/// browser is dropped so PilPod stops holding or exposing its profile info).
+pub fn evict(os_browser_id: &str) -> bool {
+    {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let prefix = format!("{os_browser_id}|");
+        cache.avatars.retain(|k, _| !k.starts_with(&prefix));
+    }
+    let mut snap = SNAPSHOT.write().unwrap_or_else(|e| e.into_inner());
+    snap.remove(os_browser_id).is_some()
+}
+
+/// Rescan a single browser's profiles on demand (used right after restoring a
+/// dropped browser so its profiles appear immediately without waiting for the
+/// detector loop's next tick).
+pub fn refresh_one(os_browser_id: &str, live_uuids: &HashSet<String>) -> bool {
+    let roots = roots_for(os_browser_id);
+    if roots.is_empty() {
+        return false;
+    }
+    let live: Vec<&str> = live_uuids.iter().map(String::as_str).collect();
+    let profiles = {
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        scan_browser(os_browser_id, &roots, &mut cache, &live, Instant::now())
+    };
+    let mut snap = SNAPSHOT.write().unwrap_or_else(|e| e.into_inner());
+    if profiles.is_empty() {
+        return snap.remove(os_browser_id).is_some();
+    }
+    if snap.get(os_browser_id) == Some(&profiles) {
+        return false;
+    }
+    snap.insert(os_browser_id.to_string(), profiles);
+    true
+}
+
 /// `data:` URL of the avatar picture behind `key` (from
 /// [`BrowserProfileInfo::avatar_key`]), or `None` if unknown/unreadable.
 pub fn avatar_data_url(key: &str) -> Option<String> {
@@ -1201,5 +1237,24 @@ mod tests {
         assert_eq!(v["link"], "marker");
         assert_eq!(v["canLaunch"], true);
         assert!(v.get("email").is_none());
+    }
+
+    #[test]
+    fn evict_removes_browser_from_snapshot_and_avatar_cache() {
+        let os_id = "test_evict_browser";
+        let avatar_key = format!("{os_id}|Default|123|45");
+        {
+            let mut snap = SNAPSHOT.write().unwrap_or_else(|e| e.into_inner());
+            snap.insert(os_id.to_string(), vec![profile("Default", ProfileCompanion::Installed, None)]);
+        }
+        {
+            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            cache.avatars.insert(avatar_key.clone(), PathBuf::from("fake.png"));
+        }
+
+        assert!(evict(os_id));
+        assert!(!evict(os_id), "second evict is a no-op");
+        assert!(!snapshot().contains_key(os_id));
+        assert!(!CACHE.lock().unwrap().avatars.contains_key(&avatar_key));
     }
 }

@@ -17,6 +17,7 @@ import { useNavigation, useSectionIntent } from "../../navigation/Navigation";
 import { useSectionActive } from "../../navigation/SidebarSlot";
 import { useLiveOverview } from "../live/useLiveOverview";
 import { usePlaylistActions } from "../playlists/usePlaylistActions";
+import { useInAppPlayerTab } from "../../../playlist-player/hooks/useInAppPlayerTab";
 import { devMetrics } from "./dev/devMetrics";
 import { scaleFixture, scaleFixtureBrowsers } from "./dev/scaleFixture";
 import { createCardReuser } from "./lib/reuseCards";
@@ -57,7 +58,11 @@ export default function SpaceSection() {
   const { navigate } = useNavigation();
   const wallState = useSpaceWallpapers(useSectionActive());
 
-  const playerTab = browsers.find((b) => b.id === player.browserId)?.tabs.find((t) => t.tabId === player.tabId);
+  const inAppPlayerTab = useInAppPlayerTab(player.active && player.target === "inApp");
+  const playerTab =
+    player.target === "inApp"
+      ? (inAppPlayerTab ?? undefined)
+      : browsers.find((b) => b.id === player.browserId)?.tabs.find((t) => t.tabId === player.tabId);
   const playerIsPlaying = playerTab ? isTabPlaying(playerTab) : false;
   const playingTrackKey =
     player.active && playerIsPlaying && player.playlistId && player.currentItemId

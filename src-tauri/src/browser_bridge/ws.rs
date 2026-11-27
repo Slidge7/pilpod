@@ -146,6 +146,23 @@ impl Session {
             subscribed: std::collections::HashSet::new(),
         }
     }
+
+    /// PID-verified OS id first; falls back to self-reported browser name only
+    /// when peer-PID lookup did not identify the socket owner.
+    fn effective_os_id(&self) -> Option<String> {
+        if let Some(ref verified) = self.verified_os_id {
+            return Some(verified.clone());
+        }
+        if !self.browser_name.is_empty() {
+            return Some(crate::browser_detector::browser_name_to_id(&self.browser_name));
+        }
+        None
+    }
+
+    fn is_dropped(&self, ctx: &BridgeContext) -> bool {
+        self.effective_os_id()
+            .is_some_and(|id| crate::extension_setup::is_dropped(&ctx.app, &id))
+    }
 }
 
 async fn handle_connection(
@@ -168,12 +185,23 @@ async fn handle_connection(
         .unwrap_or_default(),
         Err(_) => None,
     };
-    // Origin allowlist enforced during the upgrade handshake (Phase 5 security).
+    let dropped_peer = verified_os_id
+        .as_deref()
+        .is_some_and(|id| crate::extension_setup::is_dropped(&ctx.app, id));
+    // Origin allowlist + dropped-browser gate enforced during the upgrade
+    // handshake (Phase 5 security + Drop a browser).
     //
     // The large `Err` variant is tungstenite's `ErrorResponse` — the callback
     // signature is fixed by `accept_hdr_async`, so boxing it is not an option.
     #[allow(clippy::result_large_err)]
     let origin_check = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+        if dropped_peer {
+            let err: ErrorResponse = tokio_tungstenite::tungstenite::http::Response::builder()
+                .status(StatusCode::FORBIDDEN)
+                .body(Some("browser dropped".to_string()))
+                .expect("build error response");
+            return Err(err);
+        }
         let origin = req
             .headers()
             .get("origin")
@@ -303,6 +331,11 @@ fn handle_client_msg(
                 return ControlFlow::Break(());
             }
             session.browser_name = browser.map(|b| b.name).unwrap_or_default();
+            // Reject dropped browsers before registering or sending Welcome
+            // (covers cases where peer-PID lookup failed and fell back to self-report).
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             session.browser_id = Some(browser_id.clone());
 
             // Surface self-report vs PID-verified conflicts (e.g. Brave saying "Chrome").
@@ -356,6 +389,9 @@ fn handle_client_msg(
         }
 
         ClientMsg::Full { rev, tabs } => {
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             let Some(id) = session.browser_id.clone() else { return ControlFlow::Continue(()) };
             session.tabs = tabs.into_iter().map(|t| convert_tab_state(t, &id)).collect();
             session.last_rev = rev;
@@ -365,6 +401,9 @@ fn handle_client_msg(
         }
 
         ClientMsg::Delta { rev, upsert, remove } => {
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             let Some(id) = session.browser_id.clone() else { return ControlFlow::Continue(()) };
             // Gap detection — fail closed by asking for a fresh snapshot.
             if rev != session.last_rev + 1 {
@@ -389,6 +428,9 @@ fn handle_client_msg(
         }
 
         ClientMsg::Prog { id, ct, st, d } => {
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             let mut flipped = false;
             if let Some(tab) = session.tabs.iter_mut().find(|t| t.tab_id == id) {
                 if let Some(media) = tab.media.as_mut() {
@@ -418,6 +460,9 @@ fn handle_client_msg(
 
         // pong / unsolicited keepalive — refresh liveness only.
         ClientMsg::Pong { .. } => {
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             ingest_ping(session, ctx);
             ControlFlow::Continue(())
         }
@@ -426,6 +471,9 @@ fn handle_client_msg(
 
         // Player-tab creation result — hand off to the playlist player.
         ClientMsg::Opened { id, ok, tab_id, window_id, error } => {
+            if session.is_dropped(ctx) {
+                return ControlFlow::Break(());
+            }
             if let Some(browser_id) = session.browser_id.as_deref() {
                 crate::playlist_player::on_opened(
                     &ctx.app, browser_id, &id, ok, tab_id, window_id, error,
@@ -552,7 +600,13 @@ fn ingest_ping(session: &Session, ctx: &Arc<BridgeContext>) {
 }
 
 fn teardown(session: Session, ctx: &Arc<BridgeContext>, ws_connections: &WsConnectionMap) {
+    let dropped = session.is_dropped(ctx);
     if let Some(id) = session.browser_id {
+        unregister_ws_connection(ws_connections, &id);
+        if dropped {
+            // Dropped browsers were already evicted; never mark them reconnecting.
+            return;
+        }
         if let Ok(mut set) = ctx.reconnecting.lock() {
             set.insert(id.clone());
         }
@@ -561,7 +615,6 @@ fn teardown(session: Session, ctx: &Arc<BridgeContext>, ws_connections: &WsConne
                 slot.last_seen = Instant::now() - Duration::from_secs(60);
             }
         }
-        unregister_ws_connection(ws_connections, &id);
         emit_on_connection_change(
             &ctx.app,
             &ctx.detected_browsers,

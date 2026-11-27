@@ -26,6 +26,7 @@ const BADGES: Record<ActivationState, StatusBadge> = {
   active: { label: "Connected", tone: "good" },
   revoked: { label: "Disconnected", tone: "warn" },
   skipped: { label: "Skipped", tone: "muted" },
+  dropped: { label: "Dropped", tone: "muted" },
 };
 
 const UNSUPPORTED_BADGE: StatusBadge = {
@@ -43,8 +44,9 @@ const INSTALLED_DISABLED: StatusBadge = {
   tone: "warn",
 };
 
-/** Badge for a browser row. Unsupported browsers never show a setup state. */
+/** Badge for a browser row. Dropped always wins; otherwise unsupported browsers hide setup states. */
 export function statusBadge(browser: BrowserSetupInfo): StatusBadge {
+  if (browser.activationState === "dropped") return BADGES.dropped;
   if (browser.storeSupport === "unsupported") return UNSUPPORTED_BADGE;
   const s = browser.activationState;
   // Not connected yet, but we know the extension is there: say so, rather than
@@ -60,11 +62,13 @@ export function statusBadge(browser: BrowserSetupInfo): StatusBadge {
 /**
  * Label for the row's primary button, or `null` when the row has no action.
  *
- * `active` still offers an action ("Reinstall") because the commonest reason to
- * open the guide for a working browser is to fix a *different* profile or to
- * reinstall after an update — refusing to show it would be a dead end.
+ * Dropped browsers always offer "Restore" (even unsupported ones). `active`
+ * still offers an action ("Reinstall" / "Settings") because the commonest
+ * reason to open the guide for a working browser is to fix a *different*
+ * profile or to reinstall after an update.
  */
 export function primaryActionLabel(browser: BrowserSetupInfo): string | null {
+  if (browser.activationState === "dropped") return "Restore";
   if (browser.storeSupport === "unsupported") return null;
   const install = installStateOf(browser);
   if (browser.activationState === "active") {
@@ -99,8 +103,14 @@ export function canSkip(browser: BrowserSetupInfo): boolean {
   return browser.activationState === "inactive";
 }
 
+/** Can the user drop this browser? Applies to any non-dropped browser (including unsupported ones). */
+export function canDrop(browser: BrowserSetupInfo): boolean {
+  return browser.activationState !== "dropped";
+}
+
 export type Diagnosis =
   | "ok"
+  | "dropped"
   | "unsupported"
   | "notLaunchable"
   | "installedDisabled"
@@ -115,6 +125,7 @@ export type Diagnosis =
  * Order matters: each check assumes the ones above it have been ruled out.
  */
 export function diagnose(browser: BrowserSetupInfo): Diagnosis {
+  if (browser.activationState === "dropped") return "dropped";
   if (browser.storeSupport === "unsupported") return "unsupported";
   if (browser.activationState === "active") return "ok";
   // Detected (registry) but we can't find the exe — a broken/partial install.
@@ -132,6 +143,8 @@ export function diagnose(browser: BrowserSetupInfo): Diagnosis {
 
 const DIAGNOSIS_HINTS: Record<Diagnosis, string | null> = {
   ok: null,
+  dropped:
+    "PilPod ignores this browser — it won't read from it or show it anywhere else. Restore it any time.",
   unsupported: null,
   notLaunchable:
     "PilPod can see this browser is installed but can't find its program file. " +

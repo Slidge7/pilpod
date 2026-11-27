@@ -149,6 +149,8 @@ export const SETUP_COMMANDS = {
   connect: "extension_setup_connect",
   openExtensionsPage: "extension_setup_open_extensions_page",
   skip: "extension_setup_skip",
+  drop: "extension_setup_drop",
+  restore: "extension_setup_restore",
   cancel: "extension_setup_cancel",
   setDismissed: "extension_setup_set_dismissed",
   reset: "extension_setup_reset",

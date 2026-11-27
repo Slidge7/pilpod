@@ -292,6 +292,28 @@ pub fn on_inapp_closed(app: &AppHandle) {
     emit(app, &dto);
 }
 
+/// Stop any active browser playlist session targeting one of `browser_ids`
+/// (called when the user drops a browser so no stale session lingers).
+pub fn stop_for_browser_ids(app: &AppHandle, browser_ids: &[String]) {
+    if browser_ids.is_empty() {
+        return;
+    }
+    let Some(handle) = app.try_state::<PlayerHandle>() else { return };
+    let dto = {
+        let Ok(mut guard) = handle.session.lock() else { return };
+        let Some(session) = guard.as_ref() else { return };
+        let matches = session
+            .browser_id()
+            .is_some_and(|bid| browser_ids.iter().any(|id| id == bid));
+        if !matches {
+            return;
+        }
+        *guard = None;
+        dto_of(&guard)
+    };
+    emit(app, &dto);
+}
+
 /// Observe one browser's merged tab set after ingest. Drives player-tab
 /// adoption, loss detection, and track-end auto-advance. Cheap no-op while no
 /// session targets `browser_id`.

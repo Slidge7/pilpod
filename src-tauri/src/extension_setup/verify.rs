@@ -46,6 +46,10 @@ impl ActivationSnapshot {
         self.state_of(os_browser_id).is_active()
     }
 
+    pub fn is_dropped(&self, os_browser_id: &str) -> bool {
+        self.state_of(os_browser_id).is_dropped()
+    }
+
     /// Every browser currently `Active`. Order is unspecified (HashMap).
     pub fn active_ids(&self) -> impl Iterator<Item = &str> {
         self.0
@@ -303,8 +307,9 @@ mod tests {
             ("brave", ActivationState::SetupPending),
             ("msedge", ActivationState::Revoked),
             ("opera", ActivationState::Skipped),
+            ("vivaldi", ActivationState::Dropped),
         ]);
-        let running = ids(&["chrome", "brave", "msedge", "opera"]);
+        let running = ids(&["chrome", "brave", "msedge", "opera", "vivaldi"]);
 
         for t in [0, 200, 5_000] {
             let out = revocation_candidates(
