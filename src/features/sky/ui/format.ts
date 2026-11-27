@@ -1,3 +1,6 @@
+import type { MediaItem } from "../../vault";
+import { hostOf } from "../search/lib/text";
+
 /** Small display helpers shared by the sections. */
 
 export function plural(n: number, word: string, many = `${word}s`): string {
@@ -51,4 +54,9 @@ export function timeAgo(ms: number, now = Date.now()): string {
   }
   const value = Math.round(diff / size);
   return RTF ? RTF.format(value, unit) : `${Math.abs(value)} ${unit}s ago`;
+}
+
+/** A saved track's display title: media title, page title, then host or URL. */
+export function trackTitle(item: MediaItem): string {
+  return item.mediaTitle?.trim() || item.pageTitle.trim() || hostOf(item.url) || item.url;
 }

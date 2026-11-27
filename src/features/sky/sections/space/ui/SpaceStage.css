@@ -1,0 +1,344 @@
+/* PilPod Space — The 3D stage: canvases, floating cards, browser and district signs. */
+
+.sky-space-stage {
+  position: relative;
+  flex: 1;
+  min-height: 260px;
+  overflow: hidden;
+  outline: none;
+  touch-action: none;
+  cursor: grab;
+  background:
+    radial-gradient(ellipse 80% 60% at 50% 28%, rgb(124 58 237 / 0.12), transparent 68%),
+    radial-gradient(ellipse 60% 50% at 80% 85%, rgb(37 99 235 / 0.08), transparent 70%),
+    linear-gradient(180deg, #e7ebf3 0%, var(--pilpod-bg-shell) 55%, #e2e7f0 100%);
+}
+
+html.dark .sky-space-stage {
+  background:
+    radial-gradient(ellipse 80% 55% at 50% 24%, rgb(124 58 237 / 0.2), transparent 65%),
+    radial-gradient(ellipse 65% 55% at 82% 84%, rgb(37 99 235 / 0.14), transparent 70%),
+    radial-gradient(ellipse 55% 45% at 15% 80%, rgb(16 185 129 / 0.07), transparent 65%),
+    linear-gradient(180deg, #070a14 0%, #0b1020 55%, #070b16 100%);
+}
+
+.sky-space-stage:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--sky-accent-ring);
+}
+
+.sky-space-stage.is-navigating {
+  cursor: grabbing;
+  user-select: none;
+}
+
+.sky-space-skybox,
+.sky-space-canvas,
+.sky-space-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/*
+ * The stage handles the pointer (engine/StageView.ts), so the scene canvas lets it
+ * through: the wall deck under it (SPACE-103) stays clickable.
+ */
+.sky-space-canvas {
+  pointer-events: none;
+}
+
+.sky-space-skybox {
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 280ms ease;
+}
+
+.sky-space-skybox.is-visible {
+  opacity: 1;
+}
+
+.sky-space-layer {
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.sky-space-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 264px;
+  transform-origin: 0 0;
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.sky-space-card[hidden],
+.sky-space-town[hidden],
+.sky-space-area[hidden] {
+  display: none;
+}
+
+.sky-space-card > .sky-card {
+  height: 270px;
+  content-visibility: visible;
+  box-shadow:
+    0 14px 32px -8px rgb(15 23 42 / 0.24),
+    0 4px 10px rgb(15 23 42 / 0.12);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+html.dark .sky-space-card > .sky-card {
+  box-shadow:
+    0 0 0 1px rgb(255 255 255 / 0.06),
+    0 18px 38px -8px rgb(0 0 0 / 0.65),
+    0 4px 12px rgb(0 0 0 / 0.35);
+}
+
+.sky-space-card:hover > .sky-card {
+  transform: none;
+  border-color: var(--sky-accent-ring);
+  box-shadow:
+    0 0 0 1.5px var(--sky-accent-ring),
+    0 18px 40px -6px rgb(124 58 237 / 0.28);
+}
+
+.sky-space-card.is-focused > .sky-card {
+  border-color: var(--sky-accent);
+  box-shadow:
+    0 0 0 2px var(--sky-accent),
+    0 0 32px rgb(124 58 237 / 0.4),
+    0 20px 44px -8px rgb(0 0 0 / 0.45);
+}
+
+.sky-space-card.is-far > .sky-card {
+  box-shadow: 0 4px 12px rgb(0 0 0 / 0.24);
+}
+
+.sky-space-card.is-far .sky-space-card__handle {
+  display: none;
+}
+
+.sky-space-card .sky-card__actions {
+  opacity: 0.88;
+}
+
+.sky-space-card__handle {
+  position: absolute;
+  top: -21px;
+  left: 10px;
+  z-index: 3;
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+
+.sky-space-card:hover .sky-space-card__handle,
+.sky-space-card:focus-within .sky-space-card__handle {
+  opacity: 1;
+}
+
+.sky-space-card__handle button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 22px;
+  border-radius: 7px 7px 0 0;
+  border: 1px solid var(--pilpod-border-strong);
+  border-bottom: 0;
+  background: var(--pilpod-bg-card);
+  color: var(--pilpod-text-muted);
+  cursor: grab;
+  touch-action: none;
+}
+
+.sky-space-card__handle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.sky-space-town,
+.sky-space-area {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: auto;
+  will-change: transform;
+}
+
+.sky-space-sign {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid hsl(var(--space-hue) 62% 55% / 0.55);
+  border-bottom-width: 3px;
+  border-radius: var(--sky-radius-md);
+  background: color-mix(in srgb, var(--pilpod-bg-card) 86%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.16) inset,
+    0 10px 26px -6px rgb(15 23 42 / 0.25);
+  transition:
+    border-color 160ms ease,
+    box-shadow 160ms ease,
+    transform 160ms ease;
+}
+
+.sky-space-town.is-selected .sky-space-sign {
+  border-color: hsl(var(--space-hue) 84% 62%);
+  box-shadow:
+    0 0 0 1px hsl(var(--space-hue) 84% 62% / 0.5),
+    0 0 22px hsl(var(--space-hue) 82% 56% / 0.34),
+    0 12px 28px -6px rgb(0 0 0 / 0.4);
+}
+
+.sky-space-sign:hover {
+  transform: translateY(-2px);
+}
+
+.sky-space-sign__focus {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  color: var(--pilpod-text);
+  background: none;
+  cursor: pointer;
+}
+
+.sky-space-sign__focus > svg {
+  color: var(--sky-accent);
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.sky-space-sign__focus > span {
+  min-width: 0;
+}
+
+.sky-space-sign strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12.5px;
+  letter-spacing: 0.01em;
+}
+
+.sky-space-sign small {
+  display: block;
+  margin-top: 1px;
+  color: var(--pilpod-text-muted);
+  font-size: 10px;
+}
+
+.sky-space-town-kind {
+  color: var(--sky-accent);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+}
+
+.sky-space-town.is-overview .sky-space-sign {
+  padding: 5px 8px;
+  border-bottom-width: 2px;
+}
+
+.sky-space-town.is-overview .sky-space-sign small,
+.sky-space-town.is-overview .sky-space-sign > :not(.sky-space-sign__focus) {
+  display: none;
+}
+
+.sky-space-town.is-overview .sky-space-sign strong {
+  font-size: 11px;
+}
+
+.sky-space-district {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid hsl(var(--space-hue) 52% 55% / 0.42);
+  border-radius: 8px;
+  box-shadow: 0 6px 16px -4px rgb(15 23 42 / 0.2);
+}
+
+.sky-space-district__name {
+  flex: 1;
+  min-width: 0;
+  color: var(--pilpod-text-secondary);
+  border: 0;
+  background: none;
+  padding: 2px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.sky-space-district__name small {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--pilpod-text-muted);
+}
+
+/* Dev tools only (help panel "glass"): measure what the blurred backdrops cost. */
+html.dev-space-glass-signs-off .sky-space-sign,
+html.dev-space-glass-signs-off .sky-space-district,
+html.dev-space-glass-off .sky-space-view * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-space-skybox,
+  .sky-space-card > .sky-card,
+  .sky-space-sign {
+    transition: none;
+  }
+}
+
+/*
+ * A card lifted out of the scene for its live page (SPACE-43): its picture fills the
+ * whole card, so what is seen before the page appears, and after it goes, is the page's
+ * picture rather than the card's text and buttons.
+ */
+.sky-space-card.is-presented > .sky-card .sky-card__media {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  aspect-ratio: auto;
+  border-radius: inherit;
+}
+
+.sky-space-card.is-presented > .sky-card .sky-card__media > :not(.sky-thumb) {
+  display: none;
+}
+
+/* "Open here" (SPACE-57): its own tab at the card's top-right corner. */
+.sky-space-card__handle--live {
+  left: auto;
+  right: 10px;
+}
+
+.sky-space-card__handle--live button {
+  cursor: pointer;
+}

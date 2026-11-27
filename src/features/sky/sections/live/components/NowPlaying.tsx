@@ -1,6 +1,6 @@
 import { tabRowKey, type SearchTabMatch } from "../../../../media-dashboard";
 import type { TabCardActions } from "../useLiveOverview";
-import { TabCard } from "./TabCard";
+import { TabCard } from "../../../ui/tab-card/TabCard";
 
 type Props = {
   items: SearchTabMatch[];

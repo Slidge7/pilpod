@@ -207,3 +207,70 @@ pub fn read_image_file(path: String) -> Result<Option<String>, String> {
     }
     Ok(Some(read_image_as_data_url(&p)?))
 }
+
+// ── Space images through the asset protocol ─────────────────────────────────
+//
+// The Space skybox needs large images (a 4096×2048 panorama is several MB). Sending
+// them as base64 data URLs over IPC costs a copy in Rust, ~33% more bytes, a huge JS
+// string and a second decode. Instead the webview loads the file itself through the
+// asset protocol (`convertFileSrc`), which streams the bytes. This command checks the
+// request exactly like the read_* commands above, allows only that one file in the
+// asset protocol scope, and returns its path.
+
+/// Resolve a Space image and allow the webview to load it through the asset protocol.
+///
+/// `source` is "wallpaper" (bundled pair, needs `mode`), "wallpaper360" (bundled
+/// panorama) or "custom" (`name` is an absolute path the user picked). Returns `None`
+/// if the file is missing.
+#[tauri::command]
+pub fn space_image_path(
+    app: tauri::AppHandle,
+    source: String,
+    mode: Option<String>,
+    name: String,
+) -> Result<Option<String>, String> {
+    let bare = |name: &str| -> Result<(), String> {
+        // Guard against path traversal — bundled names must be bare file names.
+        if name.is_empty() || name.contains('/') || name.contains('\\') || name.contains("..") {
+            return Err("invalid wallpaper name".to_string());
+        }
+        Ok(())
+    };
+    let path = match source.as_str() {
+        "wallpaper" => {
+            let mode = mode.unwrap_or_default();
+            if !MODES.contains(&mode.as_str()) {
+                return Err(format!("invalid mode: {mode}"));
+            }
+            bare(&name)?;
+            let Some(root) = wallpapers_root(&app) else {
+                return Ok(None);
+            };
+            root.join(&mode).join(&name)
+        }
+        "wallpaper360" => {
+            bare(&name)?;
+            let Some(root) = wallpapers_root(&app) else {
+                return Ok(None);
+            };
+            root.join("360").join(&name)
+        }
+        "custom" => PathBuf::from(&name),
+        other => return Err(format!("invalid source: {other}")),
+    };
+    if !path.is_file() {
+        return Ok(None);
+    }
+    if !is_image(&path) {
+        return Err("unsupported image type".to_string());
+    }
+    if let Ok(meta) = std::fs::metadata(&path) {
+        if meta.len() > MAX_CUSTOM_IMAGE_BYTES {
+            return Err("image too large".to_string());
+        }
+    }
+    app.asset_protocol_scope()
+        .allow_file(&path)
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_str().map(str::to_string))
+}

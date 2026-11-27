@@ -30,9 +30,7 @@ export function summarizePlaylist(
   return { tracks, totalSecs, artworks };
 }
 
-export function trackTitle(item: MediaItem): string {
-  return item.mediaTitle?.trim() || item.pageTitle.trim() || hostOf(item.url) || item.url;
-}
+export { trackTitle } from "../../../ui/format";
 
 function trackFields(item: MediaItem): SearchField[] {
   return [

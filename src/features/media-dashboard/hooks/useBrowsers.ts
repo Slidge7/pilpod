@@ -70,11 +70,11 @@ export function useBrowsers() {
   useEffect(() => {
     let unlisten: UnlistenFn | undefined;
 
-    // While the dashboard is hidden behind the widget chip (see
-    // `shared/dormant.ts`) the newest payload is kept aside rather than
-    // rendered: the feed ticks several times a second while anything plays,
-    // and rendering it into a window nobody can see is pure waste. Only the
-    // main window is ever dormant; in every other window this is a no-op.
+    // While the dashboard is hidden behind the widget chip, or Sky is
+    // minimised (see `shared/dormant.ts`), the newest payload is kept aside
+    // rather than rendered: the feed ticks several times a second while
+    // anything plays, and rendering it into a window nobody can see is pure
+    // waste. In every other window this is a no-op.
     let pending: BrowsersUpdatePayload | null = null;
 
     void listen<BrowsersUpdatePayload>(BROWSERS_UPDATE_EVENT, (ev) => {

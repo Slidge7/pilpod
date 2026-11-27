@@ -1,0 +1,110 @@
+/*
+ * PilPod Space — the clock and playlist controls on the faced wall of the 4-walls room
+ * (SPACE-103). A translucent dark panel so it reads over any wallpaper, with light text in
+ * the playlist's hue. The engine maps the box onto the wall with a perspective matrix
+ * (engine/plugins/wallDeck.ts); its size comes from WALL_CLOCK_PX / WALL_DECK_PX there
+ * (set inline by SpaceWallDeck.tsx).
+ *
+ * It sits between the wall canvas and the scene canvas (SpaceStage), so islands in front
+ * of the wall cover it like they cover the wallpaper. Only the buttons and the progress
+ * bar take the pointer: drags and the wheel over the panel still move the camera.
+ */
+
+.sky-space-wall-deck {
+  --deck-hue: 262;
+  --deck-line: hsla(var(--deck-hue), 70%, 78%, 0.5);
+  --deck-ink: hsla(var(--deck-hue), 40%, 96%, 0.97);
+  --deck-ink-soft: hsla(var(--deck-hue), 30%, 86%, 0.78);
+
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  padding: 18px 26px;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--deck-ink);
+  background: hsla(var(--deck-hue), 28%, 9%, 0.62);
+  border: 2px solid var(--deck-line);
+  border-radius: 18px;
+  box-shadow: inset 0 0 0 1px hsla(0, 0%, 100%, 0.06);
+  font-size: 15px;
+  line-height: 1.25;
+  pointer-events: none;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.sky-space-wall-deck[hidden] {
+  display: none;
+}
+
+.sky-space-wall-deck__clock {
+  flex: none;
+  font-size: 68px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
+  color: var(--deck-ink);
+  text-shadow: 0 2px 12px hsla(var(--deck-hue), 60%, 20%, 0.6);
+}
+
+.sky-space-wall-deck.has-controls .sky-space-wall-deck__clock {
+  padding-right: 28px;
+  border-right: 1.5px solid var(--deck-line);
+}
+
+.sky-space-wall-deck__controls {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* The shared deck body (SpaceDeckBody), a little larger than on the floor. */
+.sky-space-wall-deck .sky-space-deck__head {
+  font-size: 13px;
+}
+
+.sky-space-wall-deck .sky-space-deck__title {
+  font-size: 19px;
+}
+
+.sky-space-wall-deck .sky-space-deck__row {
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.sky-space-wall-deck .sky-space-deck__btn {
+  width: 36px;
+  height: 36px;
+  pointer-events: auto;
+}
+
+.sky-space-wall-deck .sky-space-deck__btn--main {
+  width: 44px;
+  height: 44px;
+}
+
+.sky-space-wall-deck .sky-space-deck__btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+.sky-space-wall-deck .sky-space-deck__bar {
+  height: 8px;
+  pointer-events: auto;
+}
+
+.sky-space-wall-deck .sky-space-deck__time {
+  font-size: 13px;
+}
+
+.sky-space-wall-deck .sky-space-deck__foot {
+  font-size: 13px;
+}

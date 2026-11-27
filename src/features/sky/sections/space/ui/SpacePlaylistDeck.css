@@ -1,0 +1,165 @@
+/*
+ * PilPod Space — the playing playlist's controls, lying on the floor by its district
+ * (SPACE-58). Painted like the district pad (renderer.ts drawDistrictPad): a faint fill
+ * and a thin outline in the district's hue, lines and text in lighter tints of it, no
+ * card, no shadow. The engine lays the box on the floor with a perspective matrix
+ * (engine/plugins/playlistDeck.ts); its size must match DECK_PX there.
+ */
+
+.sky-space-deck {
+  --deck-hue: 262;
+  --deck-line: hsla(var(--deck-hue), 62%, 64%, 0.55);
+  --deck-ink: hsla(var(--deck-hue), 85%, 82%, 0.95);
+  --deck-ink-soft: hsla(var(--deck-hue), 50%, 78%, 0.7);
+
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 360px;
+  height: 120px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+  overflow: hidden;
+  color: var(--deck-ink);
+  background: hsla(var(--deck-hue), 54%, 54%, 0.1);
+  border: 1.5px solid var(--deck-line);
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.2;
+  text-shadow: 0 0 8px hsla(var(--deck-hue), 80%, 60%, 0.35);
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+html:not(.dark) .sky-space-deck {
+  --deck-line: hsla(var(--deck-hue), 62%, 46%, 0.55);
+  --deck-ink: hsla(var(--deck-hue), 70%, 30%, 0.95);
+  --deck-ink-soft: hsla(var(--deck-hue), 40%, 34%, 0.75);
+  background: hsla(var(--deck-hue), 54%, 52%, 0.1);
+  text-shadow: none;
+}
+
+.sky-space-deck[hidden] {
+  display: none;
+}
+
+.sky-space-deck__head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--deck-ink-soft);
+}
+
+.sky-space-deck__playlist {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--deck-ink);
+}
+
+.sky-space-deck__where {
+  flex: none;
+}
+
+.sky-space-deck__count {
+  flex: none;
+  margin-left: auto;
+}
+
+.sky-space-deck__title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.sky-space-deck__row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.sky-space-deck__btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  color: var(--deck-ink);
+  background: transparent;
+  border: 1.5px solid var(--deck-line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.sky-space-deck__btn:hover {
+  background: hsla(var(--deck-hue), 70%, 60%, 0.18);
+}
+
+.sky-space-deck__btn--main {
+  width: 34px;
+  height: 34px;
+  background: hsla(var(--deck-hue), 70%, 58%, 0.3);
+  border-color: hsla(var(--deck-hue), 80%, 70%, 0.8);
+}
+
+.sky-space-deck__btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sky-space-deck__bar {
+  position: relative;
+  flex: 1;
+  min-width: 40px;
+  height: 6px;
+  margin-left: 4px;
+  overflow: hidden;
+  background: hsla(var(--deck-hue), 50%, 60%, 0.18);
+  border: 1px solid var(--deck-line);
+  border-radius: 999px;
+}
+
+.sky-space-deck__bar.can-seek {
+  cursor: pointer;
+}
+
+.sky-space-deck__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  /* Clicks measure against the bar, not the fill. */
+  pointer-events: none;
+  background: hsla(var(--deck-hue), 85%, 68%, 0.9);
+}
+
+.sky-space-deck__time {
+  flex: none;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--deck-ink-soft);
+}
+
+.sky-space-deck__foot {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  color: var(--deck-ink-soft);
+}
+
+.sky-space-deck__foot.is-status {
+  color: var(--pilpod-warning, #f59e0b);
+}

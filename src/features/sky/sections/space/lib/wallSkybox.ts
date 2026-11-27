@@ -90,9 +90,7 @@ export function computeSpaceRoomBounds(
 
   if (shape === "box") {
     const baseHalf = Math.max(hw, hd, 900) + basePad;
-    const camHalf =
-      Math.max(Math.abs(camPos.x - cx), Math.abs(camPos.z - cz)) +
-      Math.max(320, camDistance * 0.08);
+    const camHalf = Math.max(Math.abs(camPos.x - cx), Math.abs(camPos.z - cz)) + Math.max(320, camDistance * 0.08);
     const half = Math.max(baseHalf, camHalf);
     const width = half * 2;
     const height = half * WALL_HEIGHT_RATIO;
@@ -114,8 +112,7 @@ export function computeSpaceRoomBounds(
   }
 
   const baseRadius = Math.max(Math.hypot(hw, hd), 900) + basePad;
-  const camRadius =
-    Math.hypot(camPos.x - cx, camPos.z - cz) + Math.max(320, camDistance * 0.08);
+  const camRadius = Math.hypot(camPos.x - cx, camPos.z - cz) + Math.max(320, camDistance * 0.08);
   const radius = Math.max(baseRadius, camRadius);
   const width = radius * 2;
   const height = radius * WALL_HEIGHT_RATIO;
@@ -142,25 +139,11 @@ export function computeSpaceRoomBounds(
  * Returns `null` whenever a ray hits the floor (`y = floorY`) before a wall,
  * or goes above `topY` / below `floorY` — ensuring walls render ONLY above the floor edge.
  */
-export function intersectSpaceWalls(
-  origin: Point,
-  dir: Point,
-  room: SpaceRoomBounds,
-): SpaceWallHit | null {
+export function intersectSpaceWalls(origin: Point, dir: Point, room: SpaceRoomBounds): SpaceWallHit | null {
   const eps = 1e-6;
   const tFloor = dir.y < -eps ? (room.floorY - origin.y) / dir.y : 1e20;
-  const tx =
-    dir.x > eps
-      ? (room.maxX - origin.x) / dir.x
-      : dir.x < -eps
-        ? (room.minX - origin.x) / dir.x
-        : 1e20;
-  const tz =
-    dir.z > eps
-      ? (room.maxZ - origin.z) / dir.z
-      : dir.z < -eps
-        ? (room.minZ - origin.z) / dir.z
-        : 1e20;
+  const tx = dir.x > eps ? (room.maxX - origin.x) / dir.x : dir.x < -eps ? (room.minX - origin.x) / dir.x : 1e20;
+  const tz = dir.z > eps ? (room.maxZ - origin.z) / dir.z : dir.z < -eps ? (room.minZ - origin.z) / dir.z : 1e20;
 
   const tWall = Math.min(tx, tz);
   if (tWall >= 1e19 || tFloor < tWall) return null;
@@ -219,11 +202,7 @@ export function intersectSpaceWalls(
  * Wraps the 4 PilPod wallpapers around 90° arcs rising from the circular floor rim,
  * returning `null` whenever a ray hits the circular floor before the curved wall.
  */
-export function intersectSpaceCylinder(
-  origin: Point,
-  dir: Point,
-  room: SpaceRoomBounds,
-): SpaceWallHit | null {
+export function intersectSpaceCylinder(origin: Point, dir: Point, room: SpaceRoomBounds): SpaceWallHit | null {
   const eps = 1e-6;
   const tFloor = dir.y < -eps ? (room.floorY - origin.y) / dir.y : 1e20;
   const ocX = origin.x - room.cx;
@@ -355,12 +334,12 @@ export function mapWallUv(
     }
     case "repeat": {
       const tiles = Math.max(1, safeWall / safeImg);
-      const u = ((uRaw * tiles) % 1 + 1) % 1;
+      const u = (((uRaw * tiles) % 1) + 1) % 1;
       return { u, v: vRaw, visible: true };
     }
     case "mirror": {
       const tiles = Math.max(1, safeWall / safeImg);
-      const t = ((uRaw * tiles) % 2 + 2) % 2;
+      const t = (((uRaw * tiles) % 2) + 2) % 2;
       return { u: t <= 1 ? t : 2 - t, v: vRaw, visible: true };
     }
     case "fit": {
@@ -737,11 +716,7 @@ function parseHexOrRgb(color: string): [number, number, number] {
   }
   const m = trimmed.match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i);
   if (m) {
-    return [
-      Math.min(1, Number(m[1]) / 255),
-      Math.min(1, Number(m[2]) / 255),
-      Math.min(1, Number(m[3]) / 255),
-    ];
+    return [Math.min(1, Number(m[1]) / 255), Math.min(1, Number(m[2]) / 255), Math.min(1, Number(m[3]) / 255)];
   }
   return [0.545, 0.361, 0.965];
 }
@@ -791,6 +766,11 @@ export type SpaceWallSkyboxConfig = {
  *
  * All modes leave the Space floor area (`y = SPACE_FLOOR_Y`) 100% transparent (`alpha = 0`).
  * Strictly evicts old 4096×2048 dome textures from GPU VRAM to keep usage low (~44 MB).
+ *
+ * Survives a lost WebGL context (GPU reset, driver update, too many contexts): it
+ * stops drawing when the context is lost, and when the browser restores it, rebuilds
+ * the program and buffers and uploads the current wall or dome images again
+ * (SPACE-34). `onRestored` lets the owner draw a frame right away.
  */
 export class SpaceWallSkybox {
   private gl: WebGLRenderingContext | null = null;
@@ -811,8 +791,15 @@ export class SpaceWallSkybox {
   private fit: SpaceWallFit = "center";
   private domeYawRad = 0;
   private domeHorizonRad = 0;
+  /** The last configuration, uploaded again after a context restore. */
+  private config: SpaceWallSkyboxConfig | null = null;
+  private lost = false;
+  private readonly removeListeners: () => void = () => {};
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    private readonly onRestored?: () => void,
+  ) {
     const gl = canvas.getContext("webgl", {
       alpha: true,
       premultipliedAlpha: true,
@@ -824,6 +811,29 @@ export class SpaceWallSkybox {
     });
     if (!gl) return;
 
+    const lost = (event: Event) => {
+      // Tells the browser we will handle the restore; without it there is none.
+      event.preventDefault();
+      this.lost = true;
+      this.dropGpuObjects();
+    };
+    const restored = () => {
+      this.lost = false;
+      this.init(gl);
+      if (this.config) this.setConfig(this.config);
+      this.onRestored?.();
+    };
+    canvas.addEventListener?.("webglcontextlost", lost);
+    canvas.addEventListener?.("webglcontextrestored", restored);
+    this.removeListeners = () => {
+      canvas.removeEventListener?.("webglcontextlost", lost);
+      canvas.removeEventListener?.("webglcontextrestored", restored);
+    };
+    this.init(gl);
+  }
+
+  /** Build the program, quad buffer, fallback texture and uniforms on a (new or restored) context. */
+  private init(gl: WebGLRenderingContext): void {
     const program = createProgram(gl);
     if (!program) return;
 
@@ -842,8 +852,7 @@ export class SpaceWallSkybox {
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
 
     const anisoExt =
-      gl.getExtension("EXT_texture_filter_anisotropic") ||
-      gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
+      gl.getExtension("EXT_texture_filter_anisotropic") || gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic");
     if (anisoExt) {
       this.anisoExt = anisoExt;
       this.maxAniso = Math.min(8, gl.getParameter(anisoExt.MAX_TEXTURE_MAX_ANISOTROPY_EXT) || 1);
@@ -889,7 +898,19 @@ export class SpaceWallSkybox {
   }
 
   get available(): boolean {
-    return this.gl !== null && this.program !== null;
+    return !this.lost && this.gl !== null && this.program !== null;
+  }
+
+  /** Forget every GPU handle: after a context loss they are all invalid. */
+  private dropGpuObjects(): void {
+    this.textures.clear();
+    this.domeTextures.clear();
+    this.program = null;
+    this.quadBuffer = null;
+    this.fallbackTexture = null;
+    this.uniforms = null;
+    this.anisoExt = null;
+    this.maxAniso = 1;
   }
 
   get hasWalls(): boolean {
@@ -950,6 +971,7 @@ export class SpaceWallSkybox {
   }
 
   setConfig(config: SpaceWallSkyboxConfig): void {
+    this.config = config;
     if (!this.available) return;
     this.enabled = config.enabled;
     this.shape = config.shape;
@@ -1003,7 +1025,7 @@ export class SpaceWallSkybox {
 
   clear(): void {
     const gl = this.gl;
-    if (!gl) return;
+    if (!gl || this.lost) return;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -1025,7 +1047,7 @@ export class SpaceWallSkybox {
     let tDome = fb;
 
     if (this.shape === "dome") {
-      tDome = this.activeDomeKey ? this.domeTextures.get(this.activeDomeKey) ?? null : null;
+      tDome = this.activeDomeKey ? (this.domeTextures.get(this.activeDomeKey) ?? null) : null;
       if (!tDome) return null;
     } else {
       if (!this.activeKeys) return null;
@@ -1090,8 +1112,14 @@ export class SpaceWallSkybox {
   }
 
   dispose() {
+    this.removeListeners();
     const gl = this.gl;
     if (!gl) return;
+    if (this.lost) {
+      this.dropGpuObjects();
+      this.gl = null;
+      return;
+    }
     for (const tex of this.textures.values()) {
       gl.deleteTexture(tex);
     }

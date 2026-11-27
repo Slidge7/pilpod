@@ -92,6 +92,11 @@ macro_rules! pilpod_invoke_handler {
             crate::widget::commands::widget_heartbeat,
             // PilPod Sky only opens its window; everything it shows is broadcast.
             crate::sky::open_sky_window,
+            // Space's live webview (one child of the Sky window).
+            crate::space_webview::space_webview_open,
+            crate::space_webview::space_webview_set_bounds,
+            crate::space_webview::space_webview_hide,
+            crate::space_webview::space_webview_close,
             setup_cmds::extension_setup_overview,
             setup_cmds::extension_setup_gate_state,
             setup_cmds::extension_setup_open_listing,
@@ -111,6 +116,7 @@ macro_rules! pilpod_invoke_handler {
             crate::wallpaper::read_wallpaper_360,
             crate::wallpaper::list_folder_images,
             crate::wallpaper::read_image_file,
+            crate::wallpaper::space_image_path,
             // Vault is platform-neutral — real commands everywhere.
             crate::vault::commands::vault_get_state,
             crate::vault::commands::vault_add_bookmark,

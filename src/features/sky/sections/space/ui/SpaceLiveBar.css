@@ -1,0 +1,80 @@
+/* PilPod Space — the bar over a page open live in Space (SPACE-57). */
+
+.sky-space-live {
+  position: absolute;
+  z-index: 24400;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 320px;
+  height: 36px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  color: var(--pilpod-text-secondary);
+  background: color-mix(in srgb, var(--pilpod-bg-card) 92%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--pilpod-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 10px 28px -8px rgb(0 0 0 / 0.35);
+  font-size: 12px;
+}
+
+.sky-space-live .sky-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 26px;
+  white-space: nowrap;
+}
+
+.sky-space-live svg {
+  width: 14px;
+  height: 14px;
+}
+
+.sky-space-live__title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sky-space-live__title strong,
+.sky-space-live__title span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.sky-space-live__title strong {
+  color: var(--pilpod-text);
+  font-weight: 600;
+}
+
+.sky-space-live__title span {
+  flex: none;
+  max-width: 40%;
+  color: var(--pilpod-text-muted);
+}
+
+.sky-space-live__note {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--pilpod-text-muted);
+}
+
+.sky-space-live__note.is-warning {
+  color: var(--pilpod-warning, #f59e0b);
+}
+
+/* A presented card's handles would sit over the bar: hidden while it is lifted out. */
+.sky-space-card.is-presented .sky-space-card__handle {
+  display: none;
+}

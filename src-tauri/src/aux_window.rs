@@ -10,7 +10,7 @@
 //! needing it, it lives here once, so a WebView2 argument or corner-clipping
 //! fix lands on every auxiliary window at the same time.
 
-use tauri::{AppHandle, Manager, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 
 /// Everything that differs between auxiliary windows. Sizes are logical pixels.
 #[derive(Debug, Clone, Copy)]
@@ -20,6 +20,9 @@ pub struct AuxWindowSpec {
     pub title: &'static str,
     pub size: (f64, f64),
     pub min_size: (f64, f64),
+    /// Runs once, right after the window is built (not when an existing one is
+    /// brought forward). For per-window event hooks.
+    pub on_built: Option<fn(&WebviewWindow)>,
 }
 
 /// Open the window described by `spec`, or focus it if it is already open.
@@ -66,6 +69,10 @@ fn create_or_focus(app: &AppHandle, spec: &AuxWindowSpec) -> Result<(), String> 
 
     if let Err(e) = window.set_icon(tauri::include_image!("icons/icon.ico")) {
         log::warn!("[{}] window icon: {e}", spec.label);
+    }
+
+    if let Some(on_built) = spec.on_built {
+        on_built(&window);
     }
 
     Ok(())

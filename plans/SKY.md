@@ -67,6 +67,74 @@ add the id to `SECTION_IDS` in `navigation/route.ts` and an entry in
 - `useSectionIntent(id, apply)` to accept navigation intents (search text,
   a playlist to open, …) from search and other sections.
 
+## Space (`sections/space/`)
+
+The 3D view: every browser's tabs and every playlist as islands the camera flies
+over. Design and reasons: `plans/SPACE_ENGINE.md`; behaviour that must not change:
+`plans/SPACE_PARITY_CHECKLIST.md`.
+
+```
+SpaceSection.tsx     wires data hooks to the engine; lays out HUD, stage, dock
+engine/
+  SpaceEngine.ts     camera, world, selection and every command (select, focus, step, orbit…)
+  StageView.ts       exists while attached: canvas, skybox, listeners, the frame loop
+  scheduler.ts       the only requestAnimationFrame caller; motion vs capped ambient frames
+  power.ts           frozen / background / idle / active from dormancy, focus and motion
+  input/             pointer.ts, keyboard.ts, wheel.ts: pure, tested input rules
+  render/domPlacer.ts  per-frame positions of cards, signs, minimap camera
+  render/cardMounts.ts which cards React mounts (≤ 288: shown in full + just outside)
+  world/             projector.ts (camera maths once per frame), spatialGrid.ts (culling, hit-test)
+store/
+  selection.ts       browser, district, focused card, search, circling (pure changes + store)
+  settings.ts        layout, camera, aerial, walls: one key, validated, batched, migrated
+lib/                 camera, layout, renderer (SpaceSceneRenderer), wallSkybox, escape, playing, walls
+dev/                 dev-build-only test cards (500 / 1,000) and timings, in the help panel
+ui/                  SpaceStage, SpaceHud, SpaceDock, SpaceCameraPod, SpaceWallsPanel,
+                     SpaceMinimap, SpaceHelp, SpaceSigns, SpaceCardHandles, SpaceTrackCard,
+                     SpaceGestureWidget (each with its own CSS)
+```
+
+- **React never runs per frame.** `SpaceSection` creates one `SpaceEngine`; the
+  stage attaches it while the section is visible and detaches it when hidden. The
+  HUD reads the selection with `useSyncExternalStore(engine.selection…)` and calls
+  engine commands. The render loop writes styles directly and never calls setState.
+- **Frames only when something changes.** Input, data and commands request a
+  "motion" frame; the playing ripples request "ambient" frames capped at 30 fps
+  (20 fps when Sky is not focused). Minimised (`sky://visible`, see
+  `shared/dormant.ts`) or another section shown: no frames at all.
+- **Scale.** Only grid cells near the view are projected; React mounts only the
+  cards the engine asks for (the rest are canvas mini cards); a card drag stays in
+  the engine and is saved once on release; the scene reuses its buffers and skips
+  projection and sorting when nothing moved. Wallpapers and 360° images load through
+  the asset protocol (`space_image_path`), not as base64 over IPC.
+- **Settings** live under `pilpod-space-settings:v1`. The 13 older
+  `pilpod-space-*` keys are read once by the migration and left in place.
+- **Plugins** (`SPACE_ENGINE.md` §4, `engine/plugins/`): features plug into the
+  engine instead of editing the stage. The first is the live webview host.
+- **Live webview** (`SPACE_ENGINE.md` §6.1; Rust `src-tauri/src/space_webview.rs`):
+  one native child webview of the Sky window. A card is lifted out of the scene
+  into a centred box, the page loads out of sight, and the webview is laid on the
+  card once it has loaded and nothing moves. Esc, another card or a camera move
+  puts it back.
+
+### P5 decision: live webviews in Space — GO (owner, 2026-11-26)
+
+The handoff design works on Windows and features are built on it.
+
+- Checked by the owner on the laptop: one child webview over the transparent Sky
+  window opens, moves, hides and closes with no artefacts (SPACE-41); it is never
+  visible while the camera moves and sits exactly on its card at rest (SPACE-42);
+  open and leave show no blank page or flash (SPACE-43).
+- Kept as designed: no live page drawn in perspective, no embedded pages, no
+  streamed pictures in 3D. In 3D a card shows a picture; only a card facing the
+  user is live (owner, 2026-11-26).
+- Not part of the gate: the 300 ms handoff target (now SPACE-101, the very last
+  task) and stopping a parked page's media (postponed with all optimisation work).
+- Known limits carried into the features (SPACE-57/58): the webview covers any
+  HUD it overlaps; the presented card keeps the card's near-square shape; the
+  picture on leave is the tab's thumbnail, not a capture of the page; clicking
+  into the page takes the keyboard from Space.
+
 ## Settings
 
 `sections/settings/` holds every PilPod preference: Appearance, Wallpaper,

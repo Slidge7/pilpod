@@ -1,12 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  AERIAL_VIEW_PRESETS,
-  DEFAULT_TARGET_Y,
-  MIN_CAMERA_Y,
-  MIN_DISTANCE,
-  MIN_PITCH,
-  SpaceCamera,
-} from "../camera";
+import { AERIAL_VIEW_PRESETS, DEFAULT_TARGET_Y, MIN_CAMERA_Y, MIN_DISTANCE, MIN_PITCH, SpaceCamera } from "../camera";
 import { FULL_CARD_MIN_SCALE } from "../renderer";
 
 describe("Space camera", () => {
@@ -50,7 +43,7 @@ describe("Space camera", () => {
         expect(p.y).toBeLessThan(700);
       }
     }
-    for (let i = 0; i < 100; i++) camera.zoom(-9999);
+    for (let i = 0; i < 100; i++) camera.moveAt(500, 350, 4);
     expect(camera.goal.distance).toBe(MIN_DISTANCE);
     camera.orbit(0, -9000);
     expect(camera.goal.pitch).toBe(MIN_PITCH);
@@ -85,7 +78,7 @@ describe("Space camera", () => {
 
     // Zooming in while orbiting keeps circling while bringing cards closer.
     const distBefore = camera.goal.distance;
-    camera.zoomAt(600, 400, 0.7);
+    camera.moveAt(600, 400, 2);
     expect(camera.orbitActive).toBe(true);
     expect(camera.goal.distance).toBeLessThan(distBefore);
 

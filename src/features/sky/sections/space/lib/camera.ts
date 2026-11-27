@@ -26,7 +26,13 @@ export type AerialViewPreset = {
 };
 
 export const AERIAL_VIEW_PRESETS: readonly AerialViewPreset[] = [
-  { id: "floor", label: "Floor", title: "Floor-level skim looking across cards toward the walls", pitch: -0.05, zoom: 0.78 },
+  {
+    id: "floor",
+    label: "Floor",
+    title: "Floor-level skim looking across cards toward the walls",
+    pitch: -0.05,
+    zoom: 0.78,
+  },
   { id: "low", label: "Low", title: "Dramatic low-angle cinematic sweep", pitch: 0.16, zoom: 0.88 },
   { id: "aerial", label: "Aerial", title: "Balanced 3D aerial view", pitch: DEFAULT_AERIAL_PITCH, zoom: 1.0 },
   { id: "high", label: "High", title: "Elevated high-angle overwatch", pitch: 1.12, zoom: 1.05 },
@@ -207,8 +213,10 @@ export class SpaceCamera {
           const ry = py - cy;
           const rz = pz - cz;
           const right = Math.cos(yaw) * rx - Math.sin(yaw) * rz;
-          const up = -Math.sin(yaw) * Math.sin(pitch) * rx + Math.cos(pitch) * ry - Math.cos(yaw) * Math.sin(pitch) * rz;
-          const depth = -Math.cos(pitch) * Math.sin(yaw) * rx - Math.sin(pitch) * ry - Math.cos(pitch) * Math.cos(yaw) * rz;
+          const up =
+            -Math.sin(yaw) * Math.sin(pitch) * rx + Math.cos(pitch) * ry - Math.cos(yaw) * Math.sin(pitch) * rz;
+          const depth =
+            -Math.cos(pitch) * Math.sin(yaw) * rx - Math.sin(pitch) * ry - Math.cos(pitch) * Math.cos(yaw) * rz;
           distance = Math.max(distance, Math.abs(right) / tanH - depth, Math.abs(up) / tanV - depth);
         }
       }
@@ -430,54 +438,13 @@ export class SpaceCamera {
   }
 
   /**
-   * Zoom smoothly toward screen point `(sx, sy)` anchored on the horizontal card plane.
-   * When aerial orbit is active, zooming adjusts `orbitZoom` so the user can zoom
-   * right into the cards while continuing to circle!
-   */
-  zoomAt(sx: number, sy: number, factor: number, altitude = DEFAULT_TARGET_Y): boolean {
-    const clampedFactor = clamp(factor, 0.55, 1.8);
-    if (this.orbitActive && this.orbitBounds) {
-      const nextZoom = clamp(this.orbitZoom * clampedFactor, 0.28, 2.6);
-      if (Math.abs(nextZoom - this.orbitZoom) < 0.0001) return false;
-      this.orbitZoom = nextZoom;
-      const baseDist = this.distanceForBounds(this.orbitBounds, this.goal.yaw, this.orbitPitch, 110, 190);
-      this.goal.distance = clamp(baseDist * this.orbitZoom, MIN_DISTANCE, MAX_DISTANCE);
-      return true;
-    }
-
-    const before = this.ground(sx, sy, altitude, this.goal);
-    const nextDistance = clamp(this.goal.distance * clampedFactor, MIN_DISTANCE, MAX_DISTANCE);
-    if (Math.abs(nextDistance - this.goal.distance) < 0.01) return false;
-
-    const prevDistance = this.goal.distance;
-    this.goal.distance = nextDistance;
-    this.goal.y = DEFAULT_TARGET_Y;
-
-    if (before) {
-      const after = this.ground(sx, sy, altitude, this.goal);
-      if (after) {
-        const shiftX = before.x - after.x;
-        const shiftZ = before.z - after.z;
-        const maxShift = Math.max(500, Math.abs(prevDistance - nextDistance) * 2.5);
-        if (Math.hypot(shiftX, shiftZ) < maxShift) {
-          this.goal.x += shiftX;
-          this.goal.z += shiftZ;
-        }
-      }
-    }
-    this.clampWorldRadius();
-    this.keepAboveGround();
-    return true;
-  }
-
-  /**
    * True 3D dolly Move In / Move Out along the cursor ray `(sx, sy)`:
    * - While aerial-orbiting, smoothly moves closer to or further from the orbited area.
    * - In free navigation, physically translates the camera forward/backward through 3D
    *   space along the ray under `(sx, sy)` — gliding smoothly right past cards and across
    *   the floor without stalling at a zoom wall, while staying above `MIN_CAMERA_Y`.
    */
-  moveAt(sx: number, sy: number, notches: number, _depth?: number): boolean {
+  moveAt(sx: number, sy: number, notches: number): boolean {
     if (!notches) return false;
     const clampedNotches = clamp(notches, -4, 4);
 
@@ -531,18 +498,6 @@ export class SpaceCamera {
     this.clampWorldRadius();
     this.keepAboveGround();
     return true;
-  }
-
-  zoom(delta: number) {
-    const factor = Math.exp(clamp(delta, -300, 300) * 0.0016);
-    if (this.orbitActive && this.orbitBounds) {
-      this.orbitZoom = clamp(this.orbitZoom * factor, 0.28, 2.6);
-      const baseDist = this.distanceForBounds(this.orbitBounds, this.goal.yaw, this.orbitPitch, 110, 190);
-      this.goal.distance = clamp(baseDist * this.orbitZoom, MIN_DISTANCE, MAX_DISTANCE);
-    } else {
-      this.goal.distance = clamp(this.goal.distance * factor, MIN_DISTANCE, MAX_DISTANCE);
-    }
-    this.keepAboveGround();
   }
 
   keepAboveGround() {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   prettyWallpaperName,
@@ -10,61 +10,13 @@ import {
 } from "../../../../media-dashboard";
 import type { AppearanceMode } from "../../../../../theme/appearance";
 
-export type SpaceWallShape = "dome" | "cylinder" | "box";
+import type { SpaceWallFit, SpaceWallShape } from "../lib/walls";
+import { normalizeHorizon, normalizeYaw, spaceSettings, type SpaceWallSettings } from "../store/settings";
+import { useSpaceSettings } from "../store/useSpaceSettings";
+import { devMetrics } from "../dev/devMetrics";
 
-export const SPACE_WALL_SHAPE_OPTIONS: readonly {
-  id: SpaceWallShape;
-  label: string;
-  title: string;
-}[] = [
-  {
-    id: "dome",
-    label: "360° Dome",
-    title: "Seamless 360° equirectangular sky dome rising above the circular floor edge",
-  },
-  {
-    id: "cylinder",
-    label: "360° Ring",
-    title: "Curved 360° panoramic cylinder wrapping 4 PilPod wallpapers around a circular floor",
-  },
-  {
-    id: "box",
-    label: "4 Walls",
-    title: "4-wall square room wrapping PilPod's wallpapers",
-  },
-];
-
-export type SpaceWallFit =
-  | "bottom"
-  | "center"
-  | "top"
-  | "repeat"
-  | "mirror"
-  | "fit"
-  | "stretch";
-
-export const SPACE_WALL_FIT_OPTIONS: readonly {
-  id: SpaceWallFit;
-  label: string;
-  title: string;
-}[] = [
-  { id: "bottom", label: "Bottom", title: "Fill wall width, anchored to the floor edge" },
-  { id: "center", label: "Center", title: "Fill wall, centered vertically and horizontally" },
-  { id: "top", label: "Top", title: "Fill wall width, anchored to the top of the image" },
-  { id: "repeat", label: "Repeat", title: "Keep full image height and repeat horizontally across the wall" },
-  { id: "mirror", label: "Mirror", title: "Keep full image height and repeat with seamless mirrored edges" },
-  { id: "fit", label: "Fit", title: "Show the entire image uncropped, resting on the floor edge" },
-  { id: "stretch", label: "Stretch", title: "Stretch the full image to cover the entire wall" },
-];
-
-export const SPACE_WALL_ENABLED_KEY = "pilpod-space-walls-enabled:v1";
-export const SPACE_WALL_SHAPE_KEY = "pilpod-space-walls-shape:v1";
-export const SPACE_WALL_FIT_KEY = "pilpod-space-walls-fit:v1";
-export const SPACE_DOME_SELECTION_KEY = "pilpod-space-dome-selection:v1";
-export const SPACE_DOME_CUSTOM_PATH_KEY = "pilpod-space-dome-custom-path:v1";
-export const SPACE_DOME_SOURCE_KEY = "pilpod-space-dome-source:v1";
-export const SPACE_DOME_YAW_KEY = "pilpod-space-dome-yaw:v1";
-export const SPACE_DOME_HORIZON_KEY = "pilpod-space-dome-horizon:v1";
+// Re-exported for existing imports; defined in lib/walls.ts.
+export { SPACE_WALL_FIT_OPTIONS, SPACE_WALL_SHAPE_OPTIONS, type SpaceWallFit, type SpaceWallShape } from "../lib/walls";
 
 /** Power-of-two texture edge for 4-wall & cylinder faces so WebGL 1.0 supports hardware REPEAT and full mipmaps. */
 export const WALL_TEXTURE_SIZE = 1024;
@@ -131,52 +83,6 @@ export type SpaceWallState = {
   nextWallpaper: () => void;
 };
 
-const VALID_SHAPES = new Set<string>(SPACE_WALL_SHAPE_OPTIONS.map((o) => o.id));
-const VALID_FITS = new Set<string>(SPACE_WALL_FIT_OPTIONS.map((o) => o.id));
-
-function readLS(key: string): string | null {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeLS(key: string, value: string): void {
-  try {
-    localStorage.setItem(key, value);
-  } catch {
-    /* persistence is optional */
-  }
-}
-
-function readStoredEnabled(): boolean {
-  const raw = readLS(SPACE_WALL_ENABLED_KEY);
-  if (raw === "0") return false;
-  if (raw === "1") return true;
-  return true;
-}
-
-function readStoredShape(): SpaceWallShape {
-  const raw = readLS(SPACE_WALL_SHAPE_KEY);
-  if (raw && VALID_SHAPES.has(raw)) return raw as SpaceWallShape;
-  return "dome";
-}
-
-function readStoredFit(): SpaceWallFit {
-  const raw = readLS(SPACE_WALL_FIT_KEY);
-  if (raw && VALID_FITS.has(raw)) return raw as SpaceWallFit;
-  return "center";
-}
-
-function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
-  const raw = readLS(key);
-  if (raw == null || raw === "") return fallback;
-  const n = Number(raw);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.max(min, Math.min(max, n));
-}
-
 /**
  * Pick the 4 wallpapers for [north, east, south, west]:
  * - Wall 0 = main view's active wallpaper (index `i`, falling back to index `0` if off)
@@ -230,11 +136,7 @@ export function resolveSpaceDomeTarget(
 /**
  * Step forward or backward through bundled 360° panorama names with wraparound.
  */
-export function stepSpaceDomeName(
-  bundledNames: readonly string[],
-  current: string | null,
-  dir: 1 | -1,
-): string | null {
+export function stepSpaceDomeName(bundledNames: readonly string[], current: string | null, dir: 1 | -1): string | null {
   if (bundledNames.length === 0) return null;
   const idx = current ? bundledNames.indexOf(current) : -1;
   if (idx < 0) {
@@ -262,20 +164,61 @@ function pruneMap<T>(map: Map<string, T>, maxEntries: number) {
   }
 }
 
+/** Which Space image to load; mirrors the Rust `space_image_path` command. */
+type SpaceImageRequest =
+  | { source: "wallpaper"; mode: AppearanceMode; name: string }
+  | { source: "wallpaper360"; name: string }
+  | { source: "custom"; name: string };
+
+let assetProtocolFailed = false;
+
 /**
- * Decode an image data URL into a power-of-two canvas while preserving its exact
- * natural aspect ratio (`aspect = width / height`). Storing as POT lets WebGL 1.0
- * use hardware `gl.REPEAT` and full trilinear mipmaps.
+ * The image file's bytes. Loaded by the webview through the asset protocol
+ * (SPACE-33): Rust checks the request and allows that one file, and the bytes stream
+ * straight from disk, with no base64 string over IPC. If that fails (an older Rust
+ * build without the command, or the protocol is off), falls back to the data-URL
+ * commands. Returns null when the file does not exist.
+ */
+async function loadSpaceImage(request: SpaceImageRequest): Promise<{ blob: Blob; via: "asset" | "ipc" } | null> {
+  if (!assetProtocolFailed && !devMetrics.getForceIpc()) {
+    try {
+      const path = await invoke<string | null>("space_image_path", {
+        source: request.source,
+        mode: request.source === "wallpaper" ? request.mode : null,
+        name: request.name,
+      });
+      if (!path) return null;
+      const response = await fetch(convertFileSrc(path));
+      if (!response.ok) throw new Error(`asset protocol answered ${response.status}`);
+      return { blob: await response.blob(), via: "asset" };
+    } catch (err) {
+      assetProtocolFailed = true;
+      console.warn("[space-wallpaper] asset protocol unavailable, using IPC data URLs:", err);
+    }
+  }
+  const raw =
+    request.source === "custom"
+      ? await invoke<string | null>("read_image_file", { path: request.name })
+      : request.source === "wallpaper"
+        ? await invoke<string | null>("read_wallpaper", { mode: request.mode, name: request.name })
+        : await invoke<string | null>("read_wallpaper_360", { name: request.name });
+  if (!raw) return null;
+  return { blob: await (await fetch(raw)).blob(), via: "ipc" };
+}
+
+/**
+ * Decode an image into a power-of-two canvas while preserving its exact natural
+ * aspect ratio (`aspect = width / height`). Storing as POT lets WebGL 1.0 use
+ * hardware `gl.REPEAT` and full trilinear mipmaps.
  */
 async function decodeToPotCanvas(
-  dataUrl: string,
+  blob: Blob,
   key: string,
   targetW: number,
   targetH: number,
 ): Promise<WallTextureAsset | null> {
   let bitmap: ImageBitmap | null = null;
   try {
-    const blob = await (await fetch(dataUrl)).blob();
     bitmap = await createImageBitmap(blob);
     const aspect = Math.max(0.05, bitmap.width / Math.max(1, bitmap.height));
     const canvas = document.createElement("canvas");
@@ -305,12 +248,11 @@ async function fetchWallAsset(
 
   const task = (async () => {
     try {
-      const raw =
-        source === "custom"
-          ? await invoke<string | null>("read_image_file", { path: name })
-          : await invoke<string | null>("read_wallpaper", { mode, name });
-      if (!raw) return null;
-      return await decodeToPotCanvas(raw, key, WALL_TEXTURE_SIZE, WALL_TEXTURE_SIZE);
+      const image = await loadSpaceImage(
+        source === "custom" ? { source: "custom", name } : { source: "wallpaper", mode, name },
+      );
+      if (!image) return null;
+      return await decodeToPotCanvas(image.blob, key, WALL_TEXTURE_SIZE, WALL_TEXTURE_SIZE);
     } catch (err) {
       console.error("[space-wallpaper] failed to load wallpaper:", err);
       return null;
@@ -336,12 +278,16 @@ async function fetchDomeAsset(target: SpaceDomeTarget): Promise<WallTextureAsset
 
   const task = (async () => {
     try {
-      const raw =
+      const started = performance.now();
+      const image = await loadSpaceImage(
         target.source === "custom"
-          ? await invoke<string | null>("read_image_file", { path: target.value })
-          : await invoke<string | null>("read_wallpaper_360", { name: target.value });
-      if (!raw) return null;
-      return await decodeToPotCanvas(raw, target.key, DOME_TEXTURE_WIDTH, DOME_TEXTURE_HEIGHT);
+          ? { source: "custom", name: target.value }
+          : { source: "wallpaper360", name: target.value },
+      );
+      if (!image) return null;
+      const asset = await decodeToPotCanvas(image.blob, target.key, DOME_TEXTURE_WIDTH, DOME_TEXTURE_HEIGHT);
+      devMetrics.recordDomeLoad({ ms: Math.round(performance.now() - started), via: image.via, label: target.label });
+      return asset;
     } catch (err) {
       console.error("[space-wallpaper] failed to load 360° panorama:", err);
       return null;
@@ -368,51 +314,29 @@ async function fetchDomeAsset(target: SpaceDomeTarget): Promise<WallTextureAsset
 export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
   const { appearance } = useAppearance();
   const wp = useWallpaperSettings();
-  const [enabled, setEnabledState] = useState<boolean>(readStoredEnabled);
-  const [shape, setShapeState] = useState<SpaceWallShape>(readStoredShape);
-  const [fit, setFitState] = useState<SpaceWallFit>(readStoredFit);
+  // Persistent wall choices live in the Space settings store (store/settings.ts).
+  const wallSettings = useSpaceSettings((settings) => settings.walls);
+  const { enabled, shape, fit, domeCustomPath, domeYawDeg, domeHorizonDeg } = wallSettings;
+  const domeSelected = wallSettings.domeSelection;
+  const domeUseCustom = wallSettings.domeSource === "custom";
+  const updateWalls = useCallback((change: Partial<SpaceWallSettings>) => {
+    spaceSettings().update((settings) => ({ ...settings, walls: { ...settings.walls, ...change } }));
+  }, []);
   const [walls, setWalls] = useState<
     readonly [WallTextureAsset, WallTextureAsset, WallTextureAsset, WallTextureAsset] | null
   >(null);
 
   const [domeNames, setDomeNames] = useState<string[]>([]);
-  const [domeSelected, setDomeSelected] = useState<string | null>(() => readLS(SPACE_DOME_SELECTION_KEY) || null);
-  const [domeCustomPath, setDomeCustomPath] = useState<string | null>(
-    () => readLS(SPACE_DOME_CUSTOM_PATH_KEY) || null,
-  );
-  const [domeUseCustom, setDomeUseCustom] = useState<boolean>(() => readLS(SPACE_DOME_SOURCE_KEY) === "custom");
-  const [domeYawDeg, setDomeYawDegState] = useState<number>(() => readStoredNumber(SPACE_DOME_YAW_KEY, 0, 0, 360));
-  const [domeHorizonDeg, setDomeHorizonDegState] = useState<number>(() =>
-    readStoredNumber(SPACE_DOME_HORIZON_KEY, 0, -30, 30),
-  );
   const [dome, setDome] = useState<WallTextureAsset | null>(null);
 
-  const setEnabled = useCallback((next: boolean) => {
-    setEnabledState(next);
-    writeLS(SPACE_WALL_ENABLED_KEY, next ? "1" : "0");
-  }, []);
-
-  const setShape = useCallback((next: SpaceWallShape) => {
-    setShapeState(next);
-    writeLS(SPACE_WALL_SHAPE_KEY, next);
-  }, []);
-
-  const setFit = useCallback((next: SpaceWallFit) => {
-    setFitState(next);
-    writeLS(SPACE_WALL_FIT_KEY, next);
-  }, []);
-
-  const setDomeYawDeg = useCallback((deg: number) => {
-    const norm = ((Math.round(deg) % 360) + 360) % 360;
-    setDomeYawDegState(norm);
-    writeLS(SPACE_DOME_YAW_KEY, String(norm));
-  }, []);
-
-  const setDomeHorizonDeg = useCallback((deg: number) => {
-    const clamped = Math.max(-30, Math.min(30, Math.round(deg)));
-    setDomeHorizonDegState(clamped);
-    writeLS(SPACE_DOME_HORIZON_KEY, String(clamped));
-  }, []);
+  const setEnabled = useCallback((next: boolean) => updateWalls({ enabled: next }), [updateWalls]);
+  const setShape = useCallback((next: SpaceWallShape) => updateWalls({ shape: next }), [updateWalls]);
+  const setFit = useCallback((next: SpaceWallFit) => updateWalls({ fit: next }), [updateWalls]);
+  const setDomeYawDeg = useCallback((deg: number) => updateWalls({ domeYawDeg: normalizeYaw(deg) }), [updateWalls]);
+  const setDomeHorizonDeg = useCallback(
+    (deg: number) => updateWalls({ domeHorizonDeg: normalizeHorizon(deg) }),
+    [updateWalls],
+  );
 
   // Discover bundled 360° panoramas once.
   useEffect(() => {
@@ -432,9 +356,13 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
 
   // ── 4-wall / Cylinder wallpaper loading ───────────────────────────────────
   const needsFourWalls = enabled && (shape === "box" || shape === "cylinder");
+  // `wp.current` is the chosen wallpaper name, not a React ref; read it into a plain value so the
+  // dependency list is checked like any other value.
+  const wpNames = wp.names;
+  const wpCurrent = wp.current;
   const wallNames = useMemo(
-    () => resolveSpaceWallNames(needsFourWalls, wp.names, wp.current),
-    [needsFourWalls, wp.names, wp.current],
+    () => resolveSpaceWallNames(needsFourWalls, wpNames, wpCurrent),
+    [needsFourWalls, wpNames, wpCurrent],
   );
 
   const wallSignature = wallNames ? `${wp.source}|${appearance}|${wallNames.join("|")}` : "";
@@ -452,27 +380,25 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     let cancelled = false;
     const unique = Array.from(new Set(targetNames));
 
-    void Promise.all(unique.map((name) => fetchWallAsset(wp.source, appearance, name))).then(
-      (loaded) => {
-        if (cancelled) return;
-        const byName = new Map<string, WallTextureAsset>();
-        unique.forEach((name, idx) => {
-          const asset = loaded[idx];
-          if (asset) byName.set(name, asset);
-        });
-        const fallback = loaded.find((item): item is WallTextureAsset => item !== null) ?? null;
-        if (!fallback) {
-          setWalls(null);
-          return;
-        }
-        setWalls([
-          byName.get(targetNames[0]) ?? fallback,
-          byName.get(targetNames[1]) ?? fallback,
-          byName.get(targetNames[2]) ?? fallback,
-          byName.get(targetNames[3]) ?? fallback,
-        ]);
-      },
-    );
+    void Promise.all(unique.map((name) => fetchWallAsset(wp.source, appearance, name))).then((loaded) => {
+      if (cancelled) return;
+      const byName = new Map<string, WallTextureAsset>();
+      unique.forEach((name, idx) => {
+        const asset = loaded[idx];
+        if (asset) byName.set(name, asset);
+      });
+      const fallback = loaded.find((item): item is WallTextureAsset => item !== null) ?? null;
+      if (!fallback) {
+        setWalls(null);
+        return;
+      }
+      setWalls([
+        byName.get(targetNames[0]) ?? fallback,
+        byName.get(targetNames[1]) ?? fallback,
+        byName.get(targetNames[2]) ?? fallback,
+        byName.get(targetNames[3]) ?? fallback,
+      ]);
+    });
 
     return () => {
       cancelled = true;
@@ -481,15 +407,7 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
 
   // ── 360° Dome panorama loading ────────────────────────────────────────────
   const domeTarget = useMemo(
-    () =>
-      resolveSpaceDomeTarget(
-        enabled,
-        shape,
-        domeNames,
-        domeSelected,
-        domeCustomPath,
-        domeUseCustom,
-      ),
+    () => resolveSpaceDomeTarget(enabled, shape, domeNames, domeSelected, domeCustomPath, domeUseCustom),
     [enabled, shape, domeNames, domeSelected, domeCustomPath, domeUseCustom],
   );
 
@@ -510,8 +428,7 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
       if (cancelled) return;
       if (!asset && target.source === "custom" && domeNames.length > 0) {
         // Custom file was moved or deleted; fall back cleanly to bundled 360° panoramas.
-        setDomeUseCustom(false);
-        writeLS(SPACE_DOME_SOURCE_KEY, "bundled");
+        updateWalls({ domeSource: "bundled" });
         return;
       }
       setDome(asset);
@@ -520,18 +437,15 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     return () => {
       cancelled = true;
     };
-  }, [enabledInView, domeSignature, domeNames.length]);
+  }, [enabledInView, domeSignature, domeNames.length, updateWalls]);
 
   const selectDome = useCallback(
     (name: string) => {
       if (!enabled) setEnabled(true);
       if (shape !== "dome") setShape("dome");
-      setDomeUseCustom(false);
-      writeLS(SPACE_DOME_SOURCE_KEY, "bundled");
-      setDomeSelected(name);
-      writeLS(SPACE_DOME_SELECTION_KEY, name);
+      updateWalls({ domeSource: "bundled", domeSelection: name });
     },
-    [enabled, setEnabled, shape, setShape],
+    [enabled, setEnabled, shape, setShape, updateWalls],
   );
 
   const prevDome = useCallback(() => {
@@ -540,11 +454,8 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     const activeBundled = domeTarget?.source === "bundled" ? domeTarget.value : domeSelected;
     const next = stepSpaceDomeName(domeNames, activeBundled, -1);
     if (!next) return;
-    setDomeUseCustom(false);
-    writeLS(SPACE_DOME_SOURCE_KEY, "bundled");
-    setDomeSelected(next);
-    writeLS(SPACE_DOME_SELECTION_KEY, next);
-  }, [enabled, setEnabled, shape, setShape, domeTarget, domeSelected, domeNames]);
+    updateWalls({ domeSource: "bundled", domeSelection: next });
+  }, [enabled, setEnabled, shape, setShape, domeTarget, domeSelected, domeNames, updateWalls]);
 
   const nextDome = useCallback(() => {
     if (!enabled) setEnabled(true);
@@ -552,11 +463,8 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     const activeBundled = domeTarget?.source === "bundled" ? domeTarget.value : domeSelected;
     const next = stepSpaceDomeName(domeNames, activeBundled, 1);
     if (!next) return;
-    setDomeUseCustom(false);
-    writeLS(SPACE_DOME_SOURCE_KEY, "bundled");
-    setDomeSelected(next);
-    writeLS(SPACE_DOME_SELECTION_KEY, next);
-  }, [enabled, setEnabled, shape, setShape, domeTarget, domeSelected, domeNames]);
+    updateWalls({ domeSource: "bundled", domeSelection: next });
+  }, [enabled, setEnabled, shape, setShape, domeTarget, domeSelected, domeNames, updateWalls]);
 
   const pickCustomDome = useCallback(async () => {
     try {
@@ -568,19 +476,15 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
       if (!picked || typeof picked !== "string") return;
       if (!enabled) setEnabled(true);
       if (shape !== "dome") setShape("dome");
-      setDomeCustomPath(picked);
-      writeLS(SPACE_DOME_CUSTOM_PATH_KEY, picked);
-      setDomeUseCustom(true);
-      writeLS(SPACE_DOME_SOURCE_KEY, "custom");
+      updateWalls({ domeCustomPath: picked, domeSource: "custom" });
     } catch (err) {
       console.error("[space-wallpaper] pickCustomDome failed:", err);
     }
-  }, [enabled, setEnabled, shape, setShape]);
+  }, [enabled, setEnabled, shape, setShape, updateWalls]);
 
   const clearCustomDome = useCallback(() => {
-    setDomeUseCustom(false);
-    writeLS(SPACE_DOME_SOURCE_KEY, "bundled");
-  }, []);
+    updateWalls({ domeSource: "bundled" });
+  }, [updateWalls]);
 
   const primaryWallName = wallNames?.[0] ?? null;
   const activeLabel = useMemo(() => {

@@ -94,4 +94,31 @@ describe("createDormancyStore", () => {
     store.set(false);
     expect(second).toHaveBeenCalledTimes(1);
   });
+
+  it("tells subscribers about every change, going dormant and waking", () => {
+    const store = createDormancyStore();
+    const seen: boolean[] = [];
+    const stop = store.subscribe((dormant) => seen.push(dormant));
+
+    store.set(true);
+    store.set(true);
+    store.set(false);
+    stop();
+    store.set(true);
+    expect(seen).toEqual([true, false]);
+  });
+
+  it("keeps waking the other listeners when one throws", () => {
+    const store = createDormancyStore();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const woke = vi.fn();
+    store.subscribe(() => {
+      throw new Error("broken");
+    });
+    store.onWake(woke);
+    store.set(true);
+    store.set(false);
+    expect(woke).toHaveBeenCalledTimes(1);
+    errors.mockRestore();
+  });
 });

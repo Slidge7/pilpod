@@ -1,10 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SpaceCamera } from "../camera";
-import {
-  resolveSpaceDomeTarget,
-  resolveSpaceWallNames,
-  stepSpaceDomeName,
-} from "../../hooks/useSpaceWallpapers";
+import { resolveSpaceDomeTarget, resolveSpaceWallNames, stepSpaceDomeName } from "../../hooks/useSpaceWallpapers";
 import {
   SPACE_FLOOR_Y,
   computeSpaceRoomBounds,
@@ -24,19 +20,9 @@ describe("Space 4-wall wallpaper assignment", () => {
       "wp (1).jpg",
     ]);
     // Falls back to indices 0, 1, 2, 3 when main view wallpaper is off.
-    expect(resolveSpaceWallNames(true, names, null)).toEqual([
-      "wp (1).jpg",
-      "wp (2).jpg",
-      "wp (3).jpg",
-      "wp (4).jpg",
-    ]);
+    expect(resolveSpaceWallNames(true, names, null)).toEqual(["wp (1).jpg", "wp (2).jpg", "wp (3).jpg", "wp (4).jpg"]);
     // Wraps cleanly when fewer than 4 wallpapers exist.
-    expect(resolveSpaceWallNames(true, ["a.jpg", "b.jpg"], "b.jpg")).toEqual([
-      "b.jpg",
-      "a.jpg",
-      "b.jpg",
-      "a.jpg",
-    ]);
+    expect(resolveSpaceWallNames(true, ["a.jpg", "b.jpg"], "b.jpg")).toEqual(["b.jpg", "a.jpg", "b.jpg", "a.jpg"]);
     expect(resolveSpaceWallNames(false, names, "wp (1).jpg")).toBeNull();
     expect(resolveSpaceWallNames(true, [], null)).toBeNull();
   });
@@ -53,9 +39,7 @@ describe("Space 360° dome wallpaper selection", () => {
       value: "01-night-city.jpg",
       label: "Night city",
     });
-    expect(resolveSpaceDomeTarget(true, "dome", domes, "missing.jpg", null, false)?.value).toBe(
-      "01-night-city.jpg",
-    );
+    expect(resolveSpaceDomeTarget(true, "dome", domes, "missing.jpg", null, false)?.value).toBe("01-night-city.jpg");
 
     // Respects valid bundled selection.
     expect(resolveSpaceDomeTarget(true, "dome", domes, "02-starry-cosmos.jpg", null, false)).toEqual({
@@ -66,14 +50,14 @@ describe("Space 360° dome wallpaper selection", () => {
     });
 
     // Uses custom disk image when active.
-    expect(
-      resolveSpaceDomeTarget(true, "dome", domes, "01-night-city.jpg", "C:\\Panos\\aurora_360.jpg", true),
-    ).toEqual({
-      source: "custom",
-      key: "dome:custom:C:\\Panos\\aurora_360.jpg",
-      value: "C:\\Panos\\aurora_360.jpg",
-      label: "Aurora 360",
-    });
+    expect(resolveSpaceDomeTarget(true, "dome", domes, "01-night-city.jpg", "C:\\Panos\\aurora_360.jpg", true)).toEqual(
+      {
+        source: "custom",
+        key: "dome:custom:C:\\Panos\\aurora_360.jpg",
+        value: "C:\\Panos\\aurora_360.jpg",
+        label: "Aurora 360",
+      },
+    );
 
     // Returns null when disabled, in box/cylinder mode, or when no assets exist.
     expect(resolveSpaceDomeTarget(false, "dome", domes, "01-night-city.jpg", null, false)).toBeNull();
@@ -253,8 +237,16 @@ describe("Space 3D walls above floor edge", () => {
     cam.current.yaw = 0;
     cam.current.pitch = -0.05;
     const { f, r } = cam.basis();
-    const left = sampleSpaceDome({ x: 2320, y: 18, z: 1120 }, { x: f.x - r.x * 0.2, y: 0.1, z: f.z - r.z * 0.2 }, room)!;
-    const right = sampleSpaceDome({ x: 2320, y: 18, z: 1120 }, { x: f.x + r.x * 0.2, y: 0.1, z: f.z + r.z * 0.2 }, room)!;
+    const left = sampleSpaceDome(
+      { x: 2320, y: 18, z: 1120 },
+      { x: f.x - r.x * 0.2, y: 0.1, z: f.z - r.z * 0.2 },
+      room,
+    )!;
+    const right = sampleSpaceDome(
+      { x: 2320, y: 18, z: 1120 },
+      { x: f.x + r.x * 0.2, y: 0.1, z: f.z + r.z * 0.2 },
+      room,
+    )!;
     expect(right.u).toBeGreaterThan(left.u);
   });
 
@@ -287,5 +279,96 @@ describe("Space 3D walls above floor edge", () => {
 
     // Stretch: maps 1:1 across the full wall.
     expect(mapWallUv(0.25, 0.75, wallAspect, portrait, "stretch")).toEqual({ u: 0.25, v: 0.75, visible: true });
+  });
+});
+
+describe("Space skybox WebGL context loss", () => {
+  /** A WebGL context that records texture uploads and can be "lost". */
+  function fakeGl() {
+    const uploads: unknown[] = [];
+    let id = 0;
+    const gl: Record<string, unknown> = {
+      VERTEX_SHADER: 1,
+      FRAGMENT_SHADER: 2,
+      COMPILE_STATUS: 3,
+      LINK_STATUS: 4,
+      TEXTURE_2D: 5,
+      createShader: () => ({ id: id++ }),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => true,
+      createProgram: () => ({ id: id++ }),
+      attachShader: () => {},
+      linkProgram: () => {},
+      deleteShader: () => {},
+      getProgramParameter: () => true,
+      createBuffer: () => ({ id: id++ }),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      getAttribLocation: () => 0,
+      useProgram: () => {},
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      getExtension: () => null,
+      createTexture: () => ({ id: id++ }),
+      bindTexture: () => {},
+      texImage2D: (...args: unknown[]) => uploads.push(args[args.length - 1]),
+      texParameteri: () => {},
+      pixelStorei: () => {},
+      generateMipmap: () => {},
+      getUniformLocation: () => ({}),
+      uniform1i: () => {},
+      clearColor: () => {},
+      viewport: () => {},
+      clear: () => {},
+      deleteTexture: () => {},
+      deleteBuffer: () => {},
+      deleteProgram: () => {},
+      drawingBufferWidth: 100,
+      drawingBufferHeight: 100,
+    };
+    return { gl, uploads };
+  }
+
+  function fakeCanvas(gl: unknown) {
+    const listeners = new Map<string, (event: Event) => void>();
+    return {
+      canvas: {
+        getContext: () => gl,
+        addEventListener: (type: string, fn: (event: Event) => void) => listeners.set(type, fn),
+        removeEventListener: (type: string) => listeners.delete(type),
+      } as unknown as HTMLCanvasElement,
+      fire: (type: string) => {
+        const event = { preventDefault: vi.fn() } as unknown as Event;
+        listeners.get(type)?.(event);
+        return event;
+      },
+      listeners,
+    };
+  }
+
+  it("stops drawing when lost and uploads the dome again when restored", async () => {
+    const { SpaceWallSkybox } = await import("../wallSkybox");
+    const { gl, uploads } = fakeGl();
+    const { canvas, fire, listeners } = fakeCanvas(gl);
+    const restored = vi.fn();
+    const skybox = new SpaceWallSkybox(canvas, restored);
+    const dome = { key: "dome:a", canvas: { tag: "dome image" } as unknown as HTMLCanvasElement, aspect: 2 };
+    skybox.setConfig({ enabled: true, shape: "dome", fit: "center", walls: null, dome });
+    expect(skybox.hasWalls).toBe(true);
+    expect(uploads).toContain(dome.canvas);
+
+    const lost = fire("webglcontextlost");
+    expect(lost.preventDefault).toHaveBeenCalled();
+    expect(skybox.hasWalls).toBe(false);
+
+    uploads.length = 0;
+    fire("webglcontextrestored");
+    expect(skybox.hasWalls).toBe(true);
+    expect(uploads).toContain(dome.canvas);
+    expect(restored).toHaveBeenCalledOnce();
+
+    skybox.dispose();
+    expect(listeners.size).toBe(0);
   });
 });

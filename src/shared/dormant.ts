@@ -27,20 +27,30 @@ import { listen } from "@tauri-apps/api/event";
  * worst case is a dashboard that stays live while hidden, which is simply
  * how it behaved before this existed.
  *
- * Only the main window ever goes dormant. Everywhere else `isDormant()` is
- * always false and nothing here does anything.
+ * ## Which windows
+ *
+ * The dashboard (hidden behind the chip, `dashboard://visible`) and PilPod Sky
+ * (minimised, `sky://visible`, so Space stops drawing). Each window follows only
+ * its own event. In every other window `isDormant()` is always false and
+ * nothing here does anything.
  */
 
 /** `bool` payload — mirrors `EVT_DASHBOARD_VISIBLE` in `background/mod.rs`. */
 export const DASHBOARD_VISIBLE_EVENT = "dashboard://visible";
 
+/** `bool` payload — mirrors `EVT_SKY_VISIBLE` in `sky.rs`. */
+export const SKY_VISIBLE_EVENT = "sky://visible";
+
 type WakeListener = () => void;
+type ChangeListener = (dormant: boolean) => void;
 
 export type DormancyStore = {
   isDormant: () => boolean;
   set: (dormant: boolean) => void;
   /** Run `listener` every time dormancy ends. Returns the unsubscribe. */
   onWake: (listener: WakeListener) => () => void;
+  /** Run `listener` on every change, going dormant and waking. Returns the unsubscribe. */
+  subscribe: (listener: ChangeListener) => () => void;
 };
 
 /**
@@ -51,7 +61,20 @@ export function createDormancyStore(
   onChange?: (dormant: boolean) => void,
 ): DormancyStore {
   let dormant = false;
-  const listeners = new Set<WakeListener>();
+  const wakeListeners = new Set<WakeListener>();
+  const changeListeners = new Set<ChangeListener>();
+
+  // Copy first: a listener may unsubscribe (or subscribe) while running. One
+  // broken listener must not keep the others asleep.
+  const run = <T,>(listeners: Set<T>, call: (listener: T) => void) => {
+    for (const listener of [...listeners]) {
+      try {
+        call(listener);
+      } catch (err) {
+        console.error("[dormant] listener failed:", err);
+      }
+    }
+  };
 
   return {
     isDormant: () => dormant,
@@ -59,21 +82,19 @@ export function createDormancyStore(
       if (next === dormant) return;
       dormant = next;
       onChange?.(next);
-      if (next) return;
-      // Copy first: a listener may unsubscribe (or subscribe) while running.
-      for (const listener of [...listeners]) {
-        try {
-          listener();
-        } catch (err) {
-          // One broken listener must not keep the others asleep.
-          console.error("[dormant] wake listener failed:", err);
-        }
-      }
+      run(changeListeners, (listener) => listener(next));
+      if (!next) run(wakeListeners, (listener) => listener());
     },
     onWake(listener) {
-      listeners.add(listener);
+      wakeListeners.add(listener);
       return () => {
-        listeners.delete(listener);
+        wakeListeners.delete(listener);
+      };
+    },
+    subscribe(listener) {
+      changeListeners.add(listener);
+      return () => {
+        changeListeners.delete(listener);
       };
     },
   };
@@ -87,20 +108,22 @@ const store = createDormancyStore((dormant) => {
 
 export const isDormant = store.isDormant;
 export const onWake = store.onWake;
+export const subscribeDormancy = store.subscribe;
 
 let started = false;
 
 /**
- * Start following the dashboard's visibility. Call once, in the main window
- * only. Safe to call again (it does nothing the second time).
+ * Start following this window's visibility: `DASHBOARD_VISIBLE_EVENT` in the
+ * main window, `SKY_VISIBLE_EVENT` in Sky. Call once per window. Safe to call
+ * again (it does nothing the second time).
  */
-export function initDormancy(): void {
+export function initDormancy(visibleEvent: string = DASHBOARD_VISIBLE_EVENT): void {
   if (started) return;
   started = true;
 
   const wake = () => store.set(false);
 
-  void listen<boolean>(DASHBOARD_VISIBLE_EVENT, (event) => {
+  void listen<boolean>(visibleEvent, (event) => {
     // Anything but an explicit `false` means "on screen".
     store.set(event.payload === false);
   }).catch(() => {

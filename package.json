@@ -9,7 +9,10 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "build:dev-ext": "tauri build --features dev-extension",
-    "test": "vitest run"
+    "test": "vitest run",
+    "lint": "eslint --max-warnings 0 src/features/sky/sections/space",
+    "format": "prettier --write src/features/sky/sections/space",
+    "format:check": "prettier --check src/features/sky/sections/space"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
@@ -18,11 +21,17 @@
     "react-dom": "^19.1.0"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^4.6.0",
+    "eslint": "^10.15.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
     "typescript": "~5.8.3",
+    "typescript-eslint": "^8.74.0",
     "vite": "^7.0.4",
     "vitest": "^3.2.4"
   }

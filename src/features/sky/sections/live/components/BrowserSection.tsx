@@ -6,7 +6,7 @@ import { formatAge, tabRowKey } from "../../../../media-dashboard";
 import type { TabCardActions } from "../useLiveOverview";
 import type { BrowserSection as Section } from "../types";
 import { BrowserIcon, StatusBadge } from "../../../ui/StatusBadge";
-import { TabCard } from "./TabCard";
+import { TabCard } from "../../../ui/tab-card/TabCard";
 import { MixerVolume } from "../../../tabs/MixerVolume";
 import { SaveWindowButton } from "../../../tabs/SaveWindowButton";
 

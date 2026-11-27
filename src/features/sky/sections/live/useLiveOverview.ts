@@ -1,22 +1,12 @@
 import { useCallback, useDeferredValue, useMemo, useState } from "react";
-import type { BrowserTab } from "../../../../types/media";
 import { collectActiveMediaTabs } from "../../../media-dashboard";
 import { useLiveBrowsers, usePlayer, useVaultData } from "../../data/SkyData";
 import { useSectionIntent } from "../../navigation/Navigation";
 import { buildRailEntries, buildSections, isNarrowingQuery } from "./lib/overview";
 import { DEFAULT_QUERY, type OverviewQuery, type TabFilter } from "./types";
+import type { TabCardActions } from "../../ui/tab-card";
 
-/**
- * Every action a tab card can take. One stable object, built from the shared
- * `useBrowserControls` callbacks, so memoized cards are not re-rendered just
- * because the page re-rendered.
- */
-export type TabCardActions = {
-  focus: (tab: BrowserTab, browserId: string, browserName: string) => void;
-  togglePlay: (tab: BrowserTab, browserId: string) => void;
-  setMuted: (tab: BrowserTab, browserId: string, muted: boolean) => void;
-  close: (tab: BrowserTab, browserId: string) => void;
-};
+export type { TabCardActions } from "../../ui/tab-card";
 
 /**
  * The Live section's view model: the user's query (filter chips, filter box,

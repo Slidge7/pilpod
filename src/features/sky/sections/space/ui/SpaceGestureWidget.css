@@ -1,0 +1,197 @@
+/* PilPod Space — The floating gesture orb. */
+
+.sky-space-gfx {
+  --gfx-color: #7c9cff;
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 25500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 220ms ease;
+  will-change: transform, opacity;
+}
+
+.sky-space-gfx.is-on {
+  opacity: 1;
+  transition: opacity 90ms ease;
+}
+
+.sky-space-gfx.is-on.is-grabbable {
+  pointer-events: auto;
+}
+
+.sky-space-gfx.is-on.is-linger {
+  opacity: 0.48;
+  transition: opacity 320ms ease;
+}
+
+.sky-space-gfx.is-on.is-linger .sky-space-gfx__label {
+  opacity: 0;
+}
+
+.sky-space-gfx[data-kind="pan"] {
+  --gfx-color: #60a5fa;
+}
+
+.sky-space-gfx[data-kind="move-in"],
+.sky-space-gfx[data-kind="move-out"] {
+  --gfx-color: #2dd4bf;
+}
+
+.sky-space-gfx[data-kind="rotate"] {
+  --gfx-color: #fbbf24;
+}
+
+.sky-space-gfx[data-kind="tilt"] {
+  --gfx-color: #f472b6;
+}
+
+.sky-space-gfx[data-kind="orbit"],
+.sky-space-gfx.is-hot,
+.sky-space-gfx.is-pinned {
+  --gfx-color: #fbbf24;
+}
+
+.sky-space-gfx__orb {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: 2px solid var(--gfx-color);
+  background: color-mix(in srgb, var(--pilpod-bg-card) 86%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.22) inset,
+    0 0 0 4px color-mix(in srgb, var(--gfx-color) 18%, transparent),
+    0 12px 28px -6px rgb(15 23 42 / 0.35);
+  color: var(--pilpod-text);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms ease,
+    box-shadow 180ms ease;
+}
+
+html.dark .sky-space-gfx__orb {
+  background: rgba(15, 22, 42, 0.88);
+  color: #f8fafc;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.16) inset,
+    0 0 0 4px color-mix(in srgb, var(--gfx-color) 20%, transparent),
+    0 0 24px color-mix(in srgb, var(--gfx-color) 28%, transparent),
+    0 12px 30px rgb(0 0 0 / 0.55);
+}
+
+.sky-space-gfx.is-grabbable .sky-space-gfx__orb {
+  cursor: grab;
+}
+
+.sky-space-gfx.is-hot .sky-space-gfx__orb {
+  transform: scale(1.1);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.25) inset,
+    0 0 0 6px color-mix(in srgb, var(--gfx-color) 24%, transparent),
+    0 0 30px color-mix(in srgb, var(--gfx-color) 42%, transparent),
+    0 14px 32px rgb(0 0 0 / 0.48);
+}
+
+.sky-space-gfx.is-grabbing .sky-space-gfx__orb {
+  cursor: grabbing;
+  transform: scale(1.04);
+}
+
+.sky-space-gfx__orb svg {
+  width: 44px;
+  height: 44px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+}
+
+.sky-space-gfx__collar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding: 3px 5px;
+  border: 1px solid color-mix(in srgb, var(--gfx-color) 45%, var(--pilpod-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 20px -4px rgb(0 0 0 / 0.32);
+  opacity: 0;
+  transform: translateY(-4px) scale(0.92);
+  pointer-events: none;
+  transition:
+    opacity 150ms ease,
+    transform 160ms ease;
+}
+
+.sky-space-gfx.is-hot .sky-space-gfx__collar,
+.sky-space-gfx.is-pinned .sky-space-gfx__collar {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+}
+
+.sky-space-gfx__mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--pilpod-text-secondary);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.sky-space-gfx__mini:hover {
+  background: color-mix(in srgb, var(--gfx-color) 22%, transparent);
+  color: var(--pilpod-text);
+}
+
+.sky-space-gfx__pin svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sky-space-gfx__pin.is-active {
+  background: var(--gfx-color);
+  color: #0b1022;
+}
+
+.sky-space-gfx__label {
+  margin-top: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--gfx-color);
+  color: #0b1022;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  box-shadow: 0 6px 16px -4px rgb(0 0 0 / 0.35);
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}

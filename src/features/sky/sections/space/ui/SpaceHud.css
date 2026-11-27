@@ -1,0 +1,377 @@
+/* PilPod Space — Heads-up display: telemetry, Now Playing, aerial bar, search and stepper. */
+
+.sky-space-hud-left {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 24000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  max-width: calc(64% - 20px);
+  pointer-events: none;
+}
+
+.sky-space-hud-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  pointer-events: none;
+}
+
+.sky-space-hud-left > *,
+.sky-space-hud-row > * {
+  pointer-events: auto;
+}
+
+.sky-space-aerial-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid color-mix(in srgb, var(--pilpod-border-strong) 75%, transparent);
+  border-left: 3px solid hsl(var(--space-hue, 262) 78% 58%);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 10px 24px -6px rgb(15 23 42 / 0.28);
+}
+
+.sky-space-aerial-bar__group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.sky-space-aerial-bar__sep {
+  width: 1px;
+  height: 16px;
+  background: color-mix(in srgb, var(--pilpod-border-strong) 80%, transparent);
+  margin: 0 2px;
+}
+
+.sky-space-aerial-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 23px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--pilpod-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.sky-space-aerial-chip:hover {
+  background: var(--pilpod-bg-row-hover);
+  color: var(--pilpod-text);
+}
+
+.sky-space-aerial-chip.is-active {
+  border-color: hsl(var(--space-hue, 262) 78% 58% / 0.65);
+  background: color-mix(in srgb, hsl(var(--space-hue, 262) 78% 58%) 16%, transparent);
+  color: var(--pilpod-text);
+}
+
+.sky-space-back {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+}
+
+.sky-space-telemetry {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 12px;
+  border: 1px solid color-mix(in srgb, var(--pilpod-border) 85%, transparent);
+  border-left: 3px solid hsl(var(--space-hue, 262) 78% 58%);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+}
+
+.sky-space-telemetry__sector {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.sky-space-telemetry__sector strong {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--pilpod-text);
+}
+
+.sky-space-telemetry__sector small {
+  font-size: 10px;
+  color: var(--pilpod-text-muted);
+}
+
+.sky-space-orbit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--sky-accent-ring);
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition:
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.sky-space-orbit-badge:hover {
+  background: color-mix(in srgb, var(--sky-accent) 22%, transparent);
+  transform: scale(1.03);
+}
+
+.sky-space-orbit-badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sky-accent);
+  box-shadow: 0 0 8px var(--sky-accent);
+  animation: sky-space-pulse 1.5s steps(5, jump-none) infinite;
+}
+
+.sky-space-telemetry__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--pilpod-border);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--pilpod-bg-elevated) 75%, transparent);
+  color: var(--pilpod-text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease,
+    border-color 120ms ease;
+}
+
+.sky-space-telemetry__clear:hover {
+  background: var(--pilpod-bg-row-hover);
+  border-color: var(--sky-accent-ring);
+  color: var(--pilpod-text);
+}
+
+.sky-space-telemetry__clear svg {
+  width: 12px;
+  height: 12px;
+}
+
+.sky-space-now-playing {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--pilpod-playback-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-playback-red) 16%, var(--pilpod-bg-card) 84%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--pilpod-playback-red);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 6px 20px -4px var(--pilpod-playback-red-glow);
+  transition:
+    transform 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-space-now-playing:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 10px 26px -4px var(--pilpod-playback-red-glow);
+}
+
+.sky-space-now-playing__pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--pilpod-playback-red);
+  box-shadow: 0 0 10px var(--pilpod-playback-red);
+  animation: sky-space-pulse 1.3s steps(5, jump-none) infinite;
+}
+
+.sky-space-hud-right {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 24000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.sky-space-hud-right > * {
+  pointer-events: auto;
+}
+
+.sky-space-search {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 36px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--pilpod-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease;
+}
+
+.sky-space-search:focus-within {
+  border-color: var(--sky-accent);
+  box-shadow:
+    0 0 0 2px var(--sky-accent-ring),
+    0 8px 22px -6px rgb(124 58 237 / 0.28);
+}
+
+.sky-space-search__input {
+  width: 170px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--pilpod-text);
+  font-size: 12px;
+}
+
+.sky-space-search__input::placeholder {
+  color: var(--pilpod-text-muted);
+}
+
+.sky-space-search__hits {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--sky-accent-soft);
+  color: var(--sky-accent);
+  font-size: 10.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.sky-space-search__clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--pilpod-text-muted);
+  cursor: pointer;
+}
+
+.sky-space-search__clear:hover {
+  background: var(--pilpod-bg-row-hover);
+  color: var(--pilpod-text);
+}
+
+.sky-space-stepper {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 3px;
+  border: 1px solid var(--pilpod-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+}
+
+.sky-space-stepper__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.sky-space-stepper__prev {
+  transform: rotate(180deg);
+}
+
+.sky-space-stepper__label {
+  min-width: 56px;
+  padding: 0 6px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--pilpod-text-secondary);
+}
+
+@media (max-width: 1120px) {
+  .sky-space-search__input {
+    width: 125px;
+  }
+}
+
+@media (max-width: 820px) {
+  .sky-space-hud-right {
+    top: 58px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sky-space-orbit-badge__dot,
+  .sky-space-now-playing__pulse {
+    animation: none;
+  }
+}

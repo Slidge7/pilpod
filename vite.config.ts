@@ -4,10 +4,17 @@ import react from "@vitejs/plugin-react";
 
 // @ts-expect-error process is a nodejs global
 const host = process.env.TAURI_DEV_HOST;
+// @ts-expect-error process is a nodejs global
+const measureBuild = process.env.VITE_SPACE_DEV_TOOLS === "1";
 
 // https://vite.dev/config/
 export default defineConfig(async () => ({
   plugins: [react()],
+
+  // Measurement builds (scripts/build-measure.cmd): React's profiling build, so the
+  // Space help panel can show React render times (React calls <Profiler> callbacks only
+  // in development and profiling builds). Normal builds are unchanged.
+  resolve: measureBuild ? { alias: { "react-dom/client": "react-dom/profiling" } } : undefined,
 
   build: {
     rollupOptions: {

@@ -5,7 +5,7 @@ import App from "./App";
 import "./index.css";
 import "./shared/ui/glass-float-shell.css";
 import "./shared/ui/glass-appearance.css";
-import { initDormancy } from "./shared/dormant";
+import { initDormancy, SKY_VISIBLE_EVENT } from "./shared/dormant";
 import { applyAppearance, readStoredAppearance } from "./theme/appearance";
 import {
   applyGlassStrength,
@@ -20,10 +20,13 @@ import {
 applyAppearance(readStoredAppearance());
 applyGlassStrength(readStoredGlassStrength());
 
-// Only the dashboard is ever hidden-but-alive (behind the widget chip), so
-// only it follows its own visibility — see `shared/dormant.ts`.
+// Windows that can be out of sight while alive follow their own visibility:
+// the dashboard behind the widget chip, Sky when minimised (so Space stops
+// drawing). See `shared/dormant.ts`.
 try {
-  if (getCurrentWebview().label === "main") initDormancy();
+  const label = getCurrentWebview().label;
+  if (label === "main") initDormancy();
+  else if (label === "sky") initDormancy(SKY_VISIBLE_EVENT);
 } catch {
   /* not running under Tauri (plain browser dev) */
 }
