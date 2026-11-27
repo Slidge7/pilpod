@@ -13,8 +13,10 @@
 //! it by being broadcast, not by growing a second query surface here.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 
+use serde::Serialize;
+use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow, WindowEvent};
 
 use crate::aux_window::{self, AuxWindowSpec};
@@ -23,11 +25,28 @@ use crate::aux_window::{self, AuxWindowSpec};
 /// `sky` capability.
 pub const SKY_LABEL: &str = "sky";
 
+/// Payload `{ section, intent }` emitted to Sky when another window asks it to
+/// jump directly to a section (e.g. Playlists or Settings from standalone Space).
+pub const EVT_SKY_NAVIGATE: &str = "sky://navigate";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SkyNavigatePayload {
+    pub section: String,
+    pub intent: Option<Value>,
+}
+
+static PENDING_NAV: OnceLock<Mutex<Option<SkyNavigatePayload>>> = OnceLock::new();
+
+fn pending_nav() -> &'static Mutex<Option<SkyNavigatePayload>> {
+    PENDING_NAV.get_or_init(|| Mutex::new(None))
+}
+
 const WINDOW: AuxWindowSpec = AuxWindowSpec {
     label: SKY_LABEL,
     title: "PilPod Sky",
     size: (1480.0, 920.0),
     min_size: (960.0, 620.0),
+    data_dir_name: None,
     on_built: Some(watch_visibility),
 };
 
@@ -70,4 +89,34 @@ fn watch_visibility(window: &WebviewWindow) {
 #[tauri::command]
 pub async fn open_sky_window(app: AppHandle) -> Result<(), String> {
     aux_window::open(app, WINDOW).await
+}
+
+/// Open or focus PilPod Sky and navigate it directly to `section` (with optional intent).
+#[tauri::command]
+pub async fn open_sky_section(
+    app: AppHandle,
+    section: String,
+    intent: Option<Value>,
+) -> Result<(), String> {
+    let already_open = app.get_webview_window(SKY_LABEL).is_some();
+    let payload = SkyNavigatePayload { section, intent };
+    if let Ok(mut slot) = pending_nav().lock() {
+        *slot = Some(payload.clone());
+    }
+    aux_window::open(app.clone(), WINDOW).await?;
+    if already_open {
+        if let Ok(mut slot) = pending_nav().lock() {
+            *slot = None;
+        }
+        if let Err(e) = app.emit_to(SKY_LABEL, EVT_SKY_NAVIGATE, payload) {
+            log::warn!("[sky] emit navigate failed: {e}");
+        }
+    }
+    Ok(())
+}
+
+/// Consume any pending navigation queued while the Sky window was cold-starting.
+#[tauri::command]
+pub fn sky_take_pending_nav() -> Option<SkyNavigatePayload> {
+    pending_nav().lock().ok().and_then(|mut slot| slot.take())
 }

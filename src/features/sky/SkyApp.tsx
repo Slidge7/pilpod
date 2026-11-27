@@ -10,6 +10,7 @@ import { SkyHeader } from "./shell/SkyHeader";
 import { SectionHost } from "./shell/SectionHost";
 import { preloadSections, SECTIONS } from "./shell/sectionRegistry";
 import { Sidebar } from "./shell/Sidebar";
+import { openSpaceWindow } from "./sections/space/api";
 
 /**
  * Sky — one large window over everything PilPod sees and keeps: every
@@ -47,15 +48,13 @@ export function SkyApp() {
 
 function Shell() {
   useSectionShortcuts();
-  const { route } = useNavigation();
-  const inSpace = route.section === "space";
   return (
-    <div className={`sky-shell${inSpace ? " sky-shell--space" : ""}`}>
+    <div className="sky-shell">
       <PopoverLayerProvider>
-        {!inSpace && <SkyHeader />}
+        <SkyHeader />
         <ErrorBanner />
         <div className="sky-body">
-          {!inSpace && <Sidebar />}
+          <Sidebar />
           <SectionHost />
         </div>
       </PopoverLayerProvider>
@@ -63,13 +62,18 @@ function Shell() {
   );
 }
 
-/** Ctrl+1…Ctrl+4 switch sections. */
+/** Ctrl+1…Ctrl+6 switch Sky sections; Ctrl+7 opens/focuses standalone Space. */
 function useSectionShortcuts() {
   const { navigate } = useNavigation();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
       const index = Number(e.key) - 1;
+      if (index === SECTIONS.length) {
+        e.preventDefault();
+        void openSpaceWindow();
+        return;
+      }
       const target = SECTIONS[index];
       if (!target) return;
       e.preventDefault();

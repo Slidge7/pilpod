@@ -7,6 +7,7 @@ import { errorText, syncBrowsers } from "../../data/commands";
 import { useLiveBrowsers, usePlayer, useVaultData } from "../../data/SkyData";
 import { useNavigation } from "../../navigation/Navigation";
 import type { SectionId, SectionIntent, SettingsPageId } from "../../navigation/route";
+import { openSpaceWindow } from "../../sections/space/api";
 import {
   applyAppearance,
   persistAppearance,
@@ -92,7 +93,8 @@ export function useHitActions(): HitActions {
           return;
         case "command": {
           const c = t.command;
-          if (c.startsWith("go:")) navigate(c.slice(3) as SectionId);
+          if (c === "go:space") void openSpaceWindow();
+          else if (c.startsWith("go:")) navigate(c.slice(3) as SectionId);
           else if (c.startsWith("settings:"))
             navigate("settings", { settingsPage: c.slice(9) as SettingsPageId });
           else if (c === "toggle-theme") toggleTheme();

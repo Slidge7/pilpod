@@ -1,8 +1,10 @@
+import { IconSky } from "../../../shared/ui/icons";
 import { useYoutubeBlock } from "../../youtube-block";
 import { useLiveBrowsers, useVaultData } from "../data/SkyData";
 import { useNavigation } from "../navigation/Navigation";
 import type { SectionId } from "../navigation/route";
 import { SidebarSlotTarget } from "../navigation/SidebarSlot";
+import { openSpaceWindow } from "../sections/space/api";
 import { SECTIONS } from "./sectionRegistry";
 import { StatusPanel } from "./StatusPanel";
 
@@ -23,7 +25,6 @@ export function Sidebar() {
     bookmarks: vault.bookmarks.length,
     playlists: vault.playlists.length,
     settings: null,
-    space: stats.tabs,
   };
 
   return (
@@ -60,6 +61,18 @@ export function Sidebar() {
               </li>
             );
           })}
+          <li>
+            <button
+              type="button"
+              className="sky-nav__item"
+              title={`Open PilPod Space in its own 3D window (Ctrl+${SECTIONS.length + 1})`}
+              onClick={() => void openSpaceWindow()}
+            >
+              <IconSky className="sky-nav__icon" />
+              <span className="sky-nav__label">PilPod Space ↗</span>
+              <span className="sky-nav__count">{stats.tabs}</span>
+            </button>
+          </li>
         </ul>
       </nav>
 

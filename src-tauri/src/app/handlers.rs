@@ -90,9 +90,17 @@ macro_rules! pilpod_invoke_handler {
             crate::widget::commands::widget_hide_main,
             crate::widget::commands::widget_relayout,
             crate::widget::commands::widget_heartbeat,
-            // PilPod Sky only opens its window; everything it shows is broadcast.
+            // PilPod Sky & Space windows + cross-window handoffs and theme sync.
             crate::sky::open_sky_window,
-            // Space's live webview (one child of the Sky window).
+            crate::sky::open_sky_section,
+            crate::sky::sky_take_pending_nav,
+            crate::space::open_space_window,
+            crate::space::space_take_pending_intent,
+            crate::space::space_settings_get,
+            crate::space::space_settings_save,
+            crate::space::theme_get,
+            crate::space::theme_set,
+            // Space's live webview (one child of the standalone Space window).
             crate::space_webview::space_webview_open,
             crate::space_webview::space_webview_set_bounds,
             crate::space_webview::space_webview_hide,

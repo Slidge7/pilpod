@@ -14,7 +14,6 @@ import {
 } from "react";
 import "./SpaceStage.css";
 import { devMetrics } from "../dev/devMetrics";
-import { useSectionActive } from "../../../navigation/SidebarSlot";
 import type { SpaceEngine } from "../engine/SpaceEngine";
 import type { WebviewHost } from "../engine/plugins/webviewHost";
 import type { LiveTabCard } from "../lib/livePage";
@@ -33,6 +32,8 @@ import { SPACE_DEV_TOOLS } from "../dev/devTools";
 type Props = {
   engine: SpaceEngine;
   liveWebview: WebviewHost;
+  /** Whether the stage is currently shown (defaults to true in a standalone window). */
+  active?: boolean;
   /** Open a web tab's page live in Space; "Open here" on its card. */
   onOpenLive: (card: LiveTabCard) => void;
   /** The playing playlist's controls (SpacePlaylistDeck), placed in the scene by the engine. */
@@ -73,7 +74,7 @@ export function SpaceStage(props: Props) {
   const zoomLabel = useRef<HTMLOutputElement>(null);
   const cardNodes = useRef(new Map<string, HTMLElement>());
   const signNodes = useRef(new Map<string, HTMLElement>());
-  const active = useSectionActive();
+  const active = props.active ?? true;
   const [panel, setPanel] = useState<"walls" | "help" | null>(null);
 
   useEffect(() => {

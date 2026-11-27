@@ -6,7 +6,6 @@ import {
   IconHistory,
   IconMusicNote,
   IconSliders,
-  IconSky,
 } from "../../../shared/ui/icons";
 import type { SectionId } from "../navigation/route";
 
@@ -74,13 +73,6 @@ export const SECTIONS: readonly SectionDef[] = [
     description: "Theme, wallpaper, idle mode, widget, browsers and data",
     Icon: IconSliders,
     load: () => import("../sections/settings/SettingsSection"),
-  }),
-  section({
-    id: "space",
-    label: "PilPod Space",
-    description: "Explore browsers as towns, tabs as cards and playlists as districts",
-    Icon: IconSky,
-    load: () => import("../sections/space/SpaceSection"),
   }),
 ];
 

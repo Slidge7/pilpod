@@ -10,6 +10,8 @@
 //! needing it, it lives here once, so a WebView2 argument or corner-clipping
 //! fix lands on every auxiliary window at the same time.
 
+use std::path::PathBuf;
+
 use tauri::{AppHandle, Manager, WebviewWindow, WebviewWindowBuilder};
 
 /// Everything that differs between auxiliary windows. Sizes are logical pixels.
@@ -20,9 +22,24 @@ pub struct AuxWindowSpec {
     pub title: &'static str,
     pub size: (f64, f64),
     pub min_size: (f64, f64),
+    /// Optional isolated WebView2 User Data Folder name under `app_local_data_dir`.
+    /// When `Some`, the window gets its own WebView2 browser, GPU and network
+    /// processes instead of sharing the main app's environment.
+    pub data_dir_name: Option<&'static str>,
     /// Runs once, right after the window is built (not when an existing one is
     /// brought forward). For per-window event hooks.
     pub on_built: Option<fn(&WebviewWindow)>,
+}
+
+/// Resolve (and ensure) an isolated WebView2 user-data directory under `app_local_data_dir`.
+pub fn isolated_data_dir(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let base = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| format!("app_local_data_dir: {e}"))?;
+    let dir = base.join(name);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    Ok(dir)
 }
 
 /// Open the window described by `spec`, or focus it if it is already open.
@@ -55,11 +72,16 @@ fn create_or_focus(app: &AppHandle, spec: &AuxWindowSpec) -> Result<(), String> 
         .transparent(true)
         .shadow(false);
 
-    // Every window in the process must request the same WebView2 arguments or
-    // environment creation fails — see `inapp_player::agent::BROWSER_ARGS`.
+    // Every window sharing a WebView2 environment must request the same arguments
+    // or environment creation fails — see `inapp_player::agent::BROWSER_ARGS`.
     #[cfg(windows)]
     {
         builder = builder.additional_browser_args(crate::inapp_player::agent::BROWSER_ARGS);
+    }
+
+    if let Some(dir_name) = spec.data_dir_name {
+        let dir = isolated_data_dir(app, dir_name)?;
+        builder = builder.data_directory(dir);
     }
 
     let window = builder.build().map_err(|e| e.to_string())?;

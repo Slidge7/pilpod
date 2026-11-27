@@ -87,6 +87,51 @@
   color: var(--pilpod-text);
 }
 
+.sky-space-drag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 11px;
+  border: 1px solid var(--pilpod-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--pilpod-text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: grab;
+  user-select: none;
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+}
+
+.sky-space-drag-chip svg {
+  width: 15px;
+  height: 15px;
+  color: var(--sky-accent);
+  pointer-events: none;
+}
+
+.sky-space-window-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 3px;
+  border: 1px solid var(--pilpod-border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.14) inset,
+    0 8px 20px -6px rgb(15 23 42 / 0.24);
+}
+
 .sky-space-back {
   height: 36px;
   padding: 0 12px;

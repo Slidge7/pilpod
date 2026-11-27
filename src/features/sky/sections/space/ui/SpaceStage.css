@@ -58,6 +58,10 @@ html.dark .sky-space-stage {
   opacity: 1;
 }
 
+.sky-space-skybox.is-lost {
+  visibility: hidden;
+}
+
 .sky-space-layer {
   pointer-events: none;
   overflow: hidden;
@@ -176,9 +180,8 @@ html.dark .sky-space-card > .sky-card {
   border: 1px solid hsl(var(--space-hue) 62% 55% / 0.55);
   border-bottom-width: 3px;
   border-radius: var(--sky-radius-md);
-  background: color-mix(in srgb, var(--pilpod-bg-card) 86%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+  /* No backdrop-filter on moving signs: live blur over the animating canvases forces GPU readbacks every frame. */
+  background: color-mix(in srgb, var(--pilpod-bg-card) 94%, transparent);
   box-shadow:
     0 1px 0 rgb(255 255 255 / 0.16) inset,
     0 10px 26px -6px rgb(15 23 42 / 0.25);
@@ -269,9 +272,8 @@ html.dark .sky-space-card > .sky-card {
   align-items: center;
   gap: 6px;
   padding: 5px 8px;
-  background: color-mix(in srgb, var(--pilpod-bg-card) 84%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  /* No backdrop-filter on moving district labels (same GPU cost rule as .sky-space-sign). */
+  background: color-mix(in srgb, var(--pilpod-bg-card) 93%, transparent);
   border: 1px solid hsl(var(--space-hue) 52% 55% / 0.42);
   border-radius: 8px;
   box-shadow: 0 6px 16px -4px rgb(15 23 42 / 0.2);

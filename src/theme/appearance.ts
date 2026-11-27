@@ -1,4 +1,9 @@
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+
 export const THEME_STORAGE_KEY = "pilpod-theme";
+/** Mirrors `EVT_THEME_CHANGED` in `src-tauri/src/space.rs`. */
+export const THEME_CHANGED_EVENT = "theme://changed";
 
 export type AppearanceMode = "light" | "dark";
 
@@ -25,13 +30,21 @@ export function persistAppearance(mode: AppearanceMode): void {
   } catch {
     /* ignore */
   }
+  // Also broadcast through Rust so windows in isolated WebView2 environments (Space) follow live.
+  void invoke("theme_set", { mode }).catch(() => {});
+}
+
+/**
+ * Push this window's stored theme into Rust once on startup (`main`), so isolated
+ * windows opened afterwards immediately read the right mode from `theme_get`.
+ */
+export function syncStoredAppearanceToHost(): void {
+  void invoke("theme_set", { mode: readStoredAppearance() }).catch(() => {});
 }
 
 /**
  * Keep this document's appearance in step with the choice made in another
- * window. Every PilPod window shares one origin, so the dashboard's toggle
- * (which persists to {@link THEME_STORAGE_KEY}) reaches secondary windows as a
- * `storage` event. Returns an unsubscribe function.
+ * window sharing the same WebView2 environment (dashboard ↔ Sky).
  */
 export function followStoredAppearance(): () => void {
   const onStorage = (event: StorageEvent) => {
@@ -39,4 +52,34 @@ export function followStoredAppearance(): () => void {
   };
   window.addEventListener("storage", onStorage);
   return () => window.removeEventListener("storage", onStorage);
+}
+
+/**
+ * Keep an isolated window (separate WebView2 `data_directory`, e.g. standalone Space)
+ * in step with PilPod's Dark/Light mode via Rust's `theme_get` + `theme://changed`.
+ */
+export function followHostAppearance(): () => void {
+  let alive = true;
+  let unlisten: (() => void) | null = null;
+
+  const applyIfValid = (raw: unknown) => {
+    if (!alive) return;
+    if (raw === "light" || raw === "dark") applyAppearance(raw);
+  };
+
+  void invoke<string>("theme_get")
+    .then(applyIfValid)
+    .catch(() => {});
+
+  void listen<string>(THEME_CHANGED_EVENT, (event) => applyIfValid(event.payload))
+    .then((stop) => {
+      if (!alive) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {});
+
+  return () => {
+    alive = false;
+    unlisten?.();
+  };
 }

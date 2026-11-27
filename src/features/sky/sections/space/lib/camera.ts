@@ -87,6 +87,11 @@ export class SpaceCamera {
   /** Desired target altitude before floor-collision lift is applied. */
   private baseTargetY = DEFAULT_TARGET_Y;
 
+  /** True while a cinematic flight transition (frame / orbit fly-in / focus) is still easing. */
+  get isFlying(): boolean {
+    return this.cinematicUntil > 0;
+  }
+
   get focal() {
     return this.height / (2 * Math.tan((55 * Math.PI) / 360));
   }

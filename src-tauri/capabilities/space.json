@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "space",
+  "description": "Capability for the standalone PilPod Space window. It runs in its own isolated WebView2 environment, reads broadcast state and acts through the same app commands as Sky. Window permissions cover its undecorated title bar controls, and dialog permissions cover picking custom 360° panoramas and wall wallpapers.",
+  "windows": ["space"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-set-focus",
+    "core:window:allow-start-dragging",
+    "dialog:allow-open",
+    "dialog:allow-save"
+  ]
+}

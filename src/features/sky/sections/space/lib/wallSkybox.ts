@@ -794,6 +794,9 @@ export class SpaceWallSkybox {
   /** The last configuration, uploaded again after a context restore. */
   private config: SpaceWallSkyboxConfig | null = null;
   private lost = false;
+  /** Signature of the last rendered WebGL frame; unchanged frames skip drawArrays (SPACE-105). */
+  private lastDrawKey: string | null = null;
+  private lastRoom: SpaceRoomBounds | null = null;
   private readonly removeListeners: () => void = () => {};
 
   constructor(
@@ -811,14 +814,19 @@ export class SpaceWallSkybox {
     });
     if (!gl) return;
 
+    const setLostClass = (isLost: boolean) => {
+      canvas.classList?.toggle("is-lost", isLost);
+    };
     const lost = (event: Event) => {
       // Tells the browser we will handle the restore; without it there is none.
       event.preventDefault();
       this.lost = true;
+      setLostClass(true);
       this.dropGpuObjects();
     };
     const restored = () => {
       this.lost = false;
+      setLostClass(false);
       this.init(gl);
       if (this.config) this.setConfig(this.config);
       this.onRestored?.();
@@ -829,6 +837,12 @@ export class SpaceWallSkybox {
       canvas.removeEventListener?.("webglcontextlost", lost);
       canvas.removeEventListener?.("webglcontextrestored", restored);
     };
+    if (gl.isContextLost?.()) {
+      this.lost = true;
+      setLostClass(true);
+      return;
+    }
+    setLostClass(false);
     this.init(gl);
   }
 
@@ -901,8 +915,15 @@ export class SpaceWallSkybox {
     return !this.lost && this.gl !== null && this.program !== null;
   }
 
+  /** Force the next `render` to redraw (called when the backing canvas is resized/cleared). */
+  invalidate(): void {
+    this.lastDrawKey = null;
+    this.lastRoom = null;
+  }
+
   /** Forget every GPU handle: after a context loss they are all invalid. */
   private dropGpuObjects(): void {
+    this.invalidate();
     this.textures.clear();
     this.domeTextures.clear();
     this.program = null;
@@ -972,6 +993,7 @@ export class SpaceWallSkybox {
 
   setConfig(config: SpaceWallSkyboxConfig): void {
     this.config = config;
+    this.invalidate();
     if (!this.available) return;
     this.enabled = config.enabled;
     this.shape = config.shape;
@@ -1024,6 +1046,7 @@ export class SpaceWallSkybox {
   }
 
   clear(): void {
+    this.invalidate();
     const gl = this.gl;
     if (!gl || this.lost) return;
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
@@ -1060,12 +1083,23 @@ export class SpaceWallSkybox {
 
     const camPos = cam.position;
     const room = computeSpaceRoomBounds(bounds, camPos, cam.current.distance, this.shape);
+    const { f, r, u: up } = cam.basis();
+    const texKey = this.shape === "dome" ? (this.activeDomeKey ?? "") : (this.activeKeys?.join(",") ?? "");
+    const drawKey =
+      `${gl.drawingBufferWidth}x${gl.drawingBufferHeight}|${cam.width}x${cam.height}|${cam.focal}|` +
+      `${camPos.x},${camPos.y},${camPos.z}|${f.x},${f.y},${f.z}|${r.x},${r.y},${r.z}|${up.x},${up.y},${up.z}|` +
+      `${room.minX},${room.maxX},${room.minZ},${room.maxZ},${room.cx},${room.cz},${room.radius},${room.floorY},${room.topY}|` +
+      `${dark ? 1 : 0}|${accentColor}|${this.shape}|${this.fit}|${this.domeYawRad}|${this.domeHorizonRad}|` +
+      `${texKey}|${this.activeAspects[0]},${this.activeAspects[1]},${this.activeAspects[2]},${this.activeAspects[3]}`;
+
+    if (drawKey === this.lastDrawKey && this.lastRoom !== null) {
+      return this.lastRoom;
+    }
 
     gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(this.program);
 
-    const { f, r, u: up } = cam.basis();
     const accent = parseHexOrRgb(accentColor);
 
     gl.uniform2f(u.uResolution, cam.width, cam.height);
@@ -1108,10 +1142,13 @@ export class SpaceWallSkybox {
     gl.bindTexture(gl.TEXTURE_2D, tDome);
 
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    this.lastDrawKey = drawKey;
+    this.lastRoom = room;
     return room;
   }
 
   dispose() {
+    this.invalidate();
     this.removeListeners();
     const gl = this.gl;
     if (!gl) return;
@@ -1131,6 +1168,13 @@ export class SpaceWallSkybox {
     if (this.fallbackTexture) gl.deleteTexture(this.fallbackTexture);
     if (this.quadBuffer) gl.deleteBuffer(this.quadBuffer);
     if (this.program) gl.deleteProgram(this.program);
+    // Clear the canvas back to transparent and leave the context intact: calling
+    // WEBGL_lose_context.loseContext() permanently bricks this <canvas> element on
+    // re-attach (React.StrictMode double-mount or SPA remount), making Chromium paint
+    // a solid white lost-WebGL sad-face placeholder over the stage.
+    gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
     this.gl = null;
     this.program = null;
     this.quadBuffer = null;

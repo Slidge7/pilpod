@@ -6,7 +6,7 @@ import type { HistoryKind } from "../../history";
  * result — moves around the same way.
  */
 
-export const SECTION_IDS = ["live", "history", "bookmarks", "playlists", "blocked", "settings", "space"] as const;
+export const SECTION_IDS = ["live", "history", "bookmarks", "playlists", "blocked", "settings"] as const;
 export type SectionId = (typeof SECTION_IDS)[number];
 
 /** The pages of the Settings section, in sidebar order. */

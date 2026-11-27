@@ -4,12 +4,12 @@
  * | Mode       | When                                             | Frames                          |
  * | ---------- | ------------------------------------------------ | ------------------------------- |
  * | frozen     | Sky minimised (dormant) or another section open  | none                            |
- * | background | Sky visible but not focused                      | motion only; ambient <= 20 fps  |
- * | idle       | focused, nothing moving                          | one, then none; ambient <= 30   |
+ * | background | Sky visible but not focused                      | motion only; ambient <= 8 fps   |
+ * | idle       | focused, nothing moving                          | one, then none; ambient <= 10   |
  * | active     | focused, camera or a card moving                 | display rate                    |
  *
- * "Ambient" is the playing pulse and sonar. The owner chose to keep it running
- * while Sky is visible but unfocused (SPACE-47), at most 20 fps.
+ * "Ambient" is the playing pulse and sonar. Kept alive while visible, capped at
+ * 10 fps focused and 8 fps unfocused (SPACE-106) so idle playback uses minimal GPU.
  */
 
 export type PowerMode = "frozen" | "background" | "idle" | "active";
@@ -25,13 +25,37 @@ export type PowerInputs = {
   moving: boolean;
 };
 
+/** How continuous auto-circling behaves while the window is visible but unfocused. */
+export type BackgroundOrbitPolicy = "full" | "throttle" | "pause";
+
+export const DEFAULT_BACKGROUND_ORBIT_POLICY: BackgroundOrbitPolicy = "full";
+export const DEFAULT_BACKGROUND_ORBIT_FPS = 20;
+
 /** Frame-rate ceiling for ambient animation in each mode. 0 means none. */
 export const AMBIENT_FPS: Record<PowerMode, number> = {
   frozen: 0,
-  background: 20,
-  idle: 30,
-  active: 30,
+  background: 8,
+  idle: 10,
+  active: 10,
 };
+
+/**
+ * Frame-rate ceiling for continuous auto-orbit in `mode`:
+ * - `null`: uncapped (display refresh rate)
+ * - `0`: paused until focus returns
+ * - `> 0`: capped at that many frames per second
+ */
+export function orbitFpsForMode(
+  mode: PowerMode,
+  policy: BackgroundOrbitPolicy = DEFAULT_BACKGROUND_ORBIT_POLICY,
+  throttleFps: number = DEFAULT_BACKGROUND_ORBIT_FPS,
+): number | null {
+  if (mode === "frozen") return 0;
+  if (mode !== "background") return null;
+  if (policy === "pause") return 0;
+  if (policy === "throttle") return Math.max(1, throttleFps);
+  return null;
+}
 
 export function derivePowerMode(inputs: PowerInputs): PowerMode {
   if (inputs.dormant || !inputs.sectionActive) return "frozen";

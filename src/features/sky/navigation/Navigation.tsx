@@ -8,8 +8,11 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { SKY_NAVIGATE_EVENT, takePendingSkyNav, type SkyNavigatePayload } from "../api";
 import {
   initialRoute,
+  isSectionId,
   navigate as nextRoute,
   type Route,
   type SectionId,
@@ -50,6 +53,27 @@ export function NavigationProvider({ children }: { children: ReactNode }) {
       setRoute((r) => nextRoute(r, section, intent)),
     [],
   );
+
+  // Follow cross-window navigation requests (e.g. "Playlist" or "Connect browser" from standalone Space).
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    const applyPayload = (payload: SkyNavigatePayload | null | undefined) => {
+      if (!alive || !payload || !isSectionId(payload.section)) return;
+      navigate(payload.section, payload.intent ?? null);
+    };
+    void takePendingSkyNav().then(applyPayload).catch(() => {});
+    void listen<SkyNavigatePayload>(SKY_NAVIGATE_EVENT, (event) => applyPayload(event.payload))
+      .then((stop) => {
+        if (!alive) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [navigate]);
 
   const value = useMemo(() => ({ route, navigate }), [route, navigate]);
   return (

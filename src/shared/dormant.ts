@@ -41,6 +41,9 @@ export const DASHBOARD_VISIBLE_EVENT = "dashboard://visible";
 /** `bool` payload — mirrors `EVT_SKY_VISIBLE` in `sky.rs`. */
 export const SKY_VISIBLE_EVENT = "sky://visible";
 
+/** `bool` payload — mirrors `EVT_SPACE_VISIBLE` in `space.rs`. */
+export const SPACE_VISIBLE_EVENT = "space://visible";
+
 type WakeListener = () => void;
 type ChangeListener = (dormant: boolean) => void;
 

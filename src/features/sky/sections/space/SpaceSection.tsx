@@ -9,28 +9,28 @@ import {
   useSyncExternalStore,
   type ProfilerOnRenderCallback,
 } from "react";
+import { listen } from "@tauri-apps/api/event";
 import "./Space.css";
 import { browserDisplayLabel, isTabPlaying } from "../../../media-dashboard";
 import { IconSky } from "../../../../shared/ui/icons";
+import { openSkySection } from "../../api";
 import { useLiveBrowsers, useVaultData } from "../../data/SkyData";
-import { useNavigation, useSectionIntent } from "../../navigation/Navigation";
-import { useSectionActive } from "../../navigation/SidebarSlot";
-import { useLiveOverview } from "../live/useLiveOverview";
+import type { TabCardActions } from "../../ui/tab-card";
 import { usePlaylistActions } from "../playlists/usePlaylistActions";
-import { useInAppPlayerTab } from "../../../playlist-player/hooks/useInAppPlayerTab";
+import { useInAppPlaying } from "../../../playlist-player/hooks/useInAppPlayerTab";
+import { SPACE_INTENT_EVENT, takePendingSpaceIntent } from "./api";
+import type { SpaceIntent } from "./store/selection";
 import { devMetrics } from "./dev/devMetrics";
 import { scaleFixture, scaleFixtureBrowsers } from "./dev/scaleFixture";
-import { createCardReuser } from "./lib/reuseCards";
+import { createWorldCache } from "./lib/reuseCards";
 import { SpaceEngine } from "./engine/SpaceEngine";
 import { createWebviewHost } from "./engine/plugins/webviewHost";
 import { createPlaylistDeck } from "./engine/plugins/playlistDeck";
 import { createWallDeck } from "./engine/plugins/wallDeck";
-import { deckView } from "./lib/deckView";
-import { SpacePlaylistDeck } from "./ui/SpacePlaylistDeck";
-import { SpaceWallDeck } from "./ui/SpaceWallDeck";
+import { browserLabelOrNull, SpaceLiveFloorDeck, SpaceLiveWallDeck } from "./ui/SpaceLiveDecks";
 import type { LiveTabCard } from "./lib/livePage";
 import { useSpaceWallpapers } from "./hooks/useSpaceWallpapers";
-import { buildSpaceWorld, type SpaceCard } from "./lib/layout";
+import type { SpaceCard } from "./lib/layout";
 import { isCardPlaying } from "./lib/playing";
 import { useSpaceSettings } from "./store/useSpaceSettings";
 import { SpaceDock } from "./ui/SpaceDock";
@@ -52,18 +52,17 @@ import { SPACE_DEV_TOOLS } from "./dev/devTools";
 export default function SpaceSection() {
   const { browsers, controls } = useLiveBrowsers();
   const vault = useVaultData();
-  const live = useLiveOverview();
   const playback = usePlaylistActions();
   const { player, playItem } = playback.player;
-  const { navigate } = useNavigation();
-  const wallState = useSpaceWallpapers(useSectionActive());
+  const wallState = useSpaceWallpapers(true);
 
-  const inAppPlayerTab = useInAppPlayerTab(player.active && player.target === "inApp");
-  const playerTab =
+  const inAppIsPlaying = useInAppPlaying(player.active && player.target === "inApp");
+  const browserPlayerTab =
     player.target === "inApp"
-      ? (inAppPlayerTab ?? undefined)
+      ? undefined
       : browsers.find((b) => b.id === player.browserId)?.tabs.find((t) => t.tabId === player.tabId);
-  const playerIsPlaying = playerTab ? isTabPlaying(playerTab) : false;
+  const playerIsPlaying =
+    player.target === "inApp" ? inAppIsPlaying : browserPlayerTab ? isTabPlaying(browserPlayerTab) : false;
   const playingTrackKey =
     player.active && playerIsPlaying && player.playlistId && player.currentItemId
       ? `${player.playlistId}:${player.currentItemId}`
@@ -80,14 +79,19 @@ export default function SpaceSection() {
   const spaceBrowsers = useMemo(() => (fixture.length ? [...browsers, ...fixture] : browsers), [browsers, fixture]);
 
   const layout = useSpaceSettings((settings) => settings.layout);
-  // Cards that did not change keep their object, so their DOM card does not re-render.
-  const [reuseCards] = useState(createCardReuser);
+  // Skip `buildSpaceWorld` on progress-only ticks and reuse unchanged card objects (SPACE-107).
+  const [buildCachedWorld] = useState(() => createWorldCache());
   const liveWorld = useMemo(() => {
     const start = SPACE_DEV_TOOLS ? performance.now() : 0;
-    const built = reuseCards(buildSpaceWorld(spaceBrowsers, vault.vault.playlists, vault.vault.mediaItems, layout));
-    if (SPACE_DEV_TOOLS) devMetrics.recordBuild(performance.now() - start);
+    const { world: built, rebuilt } = buildCachedWorld(
+      spaceBrowsers,
+      vault.vault.playlists,
+      vault.vault.mediaItems,
+      layout,
+    );
+    if (SPACE_DEV_TOOLS && rebuilt) devMetrics.recordBuild(performance.now() - start);
     return built;
-  }, [reuseCards, spaceBrowsers, vault.vault.playlists, vault.vault.mediaItems, layout]);
+  }, [buildCachedWorld, spaceBrowsers, vault.vault.playlists, vault.vault.mediaItems, layout]);
   // Dev tools: the help panel can pause live updates, to tell their cost apart.
   const worldPaused = useSyncExternalStore(devMetrics.subscribe, devMetrics.getPauseWorld);
   const pausedWorld = useRef(liveWorld);
@@ -119,7 +123,27 @@ export default function SpaceSection() {
     },
     [engine, liveWebview],
   );
-  useSectionIntent("space", (intent) => engine.applyIntent(intent));
+  useEffect(() => {
+    let alive = true;
+    let unlisten: (() => void) | null = null;
+    void takePendingSpaceIntent()
+      .then((intent) => {
+        if (alive && intent) engine.applyIntent(intent as SpaceIntent);
+      })
+      .catch(() => {});
+    void listen<SpaceIntent>(SPACE_INTENT_EVENT, (event) => {
+      if (alive && event.payload) engine.applyIntent(event.payload);
+    })
+      .then((stop) => {
+        if (!alive) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+      unlisten?.();
+    };
+  }, [engine]);
   const selection = useSyncExternalStore(engine.selection.subscribe, engine.selection.get);
 
   const playingCards = useMemo(
@@ -130,14 +154,28 @@ export default function SpaceSection() {
 
   const play = (playlistId: string, itemId?: string) => {
     if (player.active && player.playlistId === playlistId && itemId) {
-      if (player.currentItemId === itemId && playerTab && player.browserId)
-        controls.toggleTab(playerTab, player.browserId);
-      else void playItem(itemId);
+      if (player.currentItemId === itemId && player.browserId) {
+        const targetTab =
+          player.target === "inApp"
+            ? {
+                tabId: player.tabId ?? 1,
+                windowId: 1,
+                url: "",
+                title: "",
+                media: { playbackState: playerIsPlaying ? ("playing" as const) : ("paused" as const) },
+              }
+            : browserPlayerTab;
+        if (targetTab) {
+          controls.toggleTab(targetTab, player.browserId);
+          return;
+        }
+      }
+      void playItem(itemId);
     } else {
       void playback.play(playlistId, itemId ? { fromItemId: itemId } : {});
     }
   };
-  const openPlaylist = (playlistId: string) => navigate("playlists", { playlistId });
+  const openPlaylist = (playlistId: string) => void openSkySection("playlists", { playlistId });
   // Click handlers read the latest values through a ref, so `renderCard` changes only
   // when something a card shows changes, not on every browser update.
   const handlers = useRef({ play, openPlaylist, vault });
@@ -154,7 +192,21 @@ export default function SpaceSection() {
     [engine],
   );
 
-  const { isSaved, pendingKeys, playerTabKey, actions } = live;
+  const { focusTab, toggleTab, setTabMuted, closeTab, pendingKeys } = controls;
+  const { isSaved } = vault;
+  const playerTabKey =
+    player.active && player.browserId && player.tabId != null
+      ? `${player.browserId}:${player.tabId}`
+      : null;
+  const actions = useMemo<TabCardActions>(
+    () => ({
+      focus: (tab, browserId, browserName) => void focusTab(tab, browserId, browserName),
+      togglePlay: toggleTab,
+      setMuted: setTabMuted,
+      close: (tab, browserId) => void closeTab(tab, browserId),
+    }),
+    [focusTab, toggleTab, setTabMuted, closeTab],
+  );
   // The playlist the player is playing; the floor deck shows while it is a district in
   // Space, the wall deck whenever it plays.
   const sessionPlaylist =
@@ -166,29 +218,15 @@ export default function SpaceSection() {
     () => new Map(vault.vault.mediaItems.map((item) => [item.id, item])),
     [vault.vault.mediaItems],
   );
-  const playerBrowser = browsers.find((b) => b.id === player.browserId);
-  const playlistView = sessionPlaylist
-    ? deckView({
-        player,
-        playlist: sessionPlaylist,
-        items: mediaById,
-        media: playerTab?.media,
-        playing: playerIsPlaying,
-        where: player.target === "inApp" || !playerBrowser ? "In PilPod" : `In ${browserDisplayLabel(playerBrowser)}`,
-      })
-    : null;
-  const deckState = deckPlaylist ? playlistView : null;
-  // The same commands for the floor deck and the wall deck.
-  const deckControls = {
-    onTogglePlay: () => {
-      if (playerTab && player.browserId) actions.togglePlay(playerTab, player.browserId);
-    },
-    onPrev: () => void playback.player.prev(),
-    onNext: () => void playback.player.next(),
-    onStop: () => void playback.player.stop(false),
-    onSeek: (seconds: number) => {
-      if (playerTab && player.browserId) controls.seekTab(playerTab, player.browserId, seconds);
-    },
+  const playerBrowserLabel = browserLabelOrNull(browsers.find((b) => b.id === player.browserId));
+  const sharedDeckProps = {
+    player: playback.player,
+    sessionPlaylist,
+    mediaById,
+    browserPlayerTab,
+    playerBrowserLabel,
+    controls,
+    actions,
   };
 
   // A live page's "Open in <browser>": show the real tab, as the card itself does.
@@ -228,7 +266,7 @@ export default function SpaceSection() {
           world={world}
           selection={selection}
           playingCount={playingCards.length}
-          onBack={() => navigate("live")}
+          onBack={() => void openSkySection("live")}
         />
 
         {playback.player.lastError ? (
@@ -246,22 +284,16 @@ export default function SpaceSection() {
           onOpenLive={openLive}
           onOpenInBrowser={openInBrowser}
           browserName={liveBrowserName}
-          deck={<SpacePlaylistDeck deck={deck} view={deckState} {...deckControls} />}
+          deck={<SpaceLiveFloorDeck deck={deck} visible={Boolean(deckPlaylist)} {...sharedDeckProps} />}
           wallDeck={
             fourWalls ? (
-              <SpaceWallDeck
-                wallDeck={wallDeck}
-                view={playlistView}
-                hue={playlistArea?.hue ?? null}
-                {...deckControls}
-              />
+              <SpaceLiveWallDeck wallDeck={wallDeck} hue={playlistArea?.hue ?? null} {...sharedDeckProps} />
             ) : null
           }
           world={world}
           selectedTownId={selection.townId}
           playingTrackKey={playingTrackKey}
           wallState={wallState}
-          onOpenWallpaperSettings={() => navigate("settings", { settingsPage: "wallpaper" })}
           renderCard={renderCard}
           renderTown={(town) => <TownSign town={town} actions={signActions} />}
           renderArea={(area) => (
@@ -294,7 +326,7 @@ export default function SpaceSection() {
             <button
               type="button"
               className="sky-btn"
-              onClick={() => navigate("settings", { settingsPage: "browsers" })}
+              onClick={() => void openSkySection("settings", { settingsPage: "browsers" })}
             >
               Connect a browser
             </button>

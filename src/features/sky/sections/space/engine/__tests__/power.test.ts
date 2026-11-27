@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { createFrameScheduler } from "../scheduler";
-import { AMBIENT_FPS, createPowerController, derivePowerMode, type PowerInputs } from "../power";
+import {
+  AMBIENT_FPS,
+  createPowerController,
+  derivePowerMode,
+  orbitFpsForMode,
+  type PowerInputs,
+} from "../power";
 import { createFakeClock } from "./fakeClock";
 
 const inputs = (changes: Partial<PowerInputs> = {}): PowerInputs => ({
@@ -39,13 +45,32 @@ describe("Space power mode", () => {
     expect(seen.mock.calls.map(([mode]) => mode)).toEqual(["active", "background", "frozen", "idle"]);
   });
 
-  it("never runs ambient animation above 20 fps in background", () => {
-    const fake = createFakeClock(1000 / 144);
-    const scheduler = createFrameScheduler(() => scheduler.requestFrame("ambient"), fake.clock);
-    const power = createPowerController(inputs({ focused: false }));
-    scheduler.setAmbientFps(AMBIENT_FPS[power.mode()]);
-    scheduler.requestFrame("ambient");
-    fake.advance(10_000);
-    expect(scheduler.frameCount() / 10).toBeLessThanOrEqual(20);
+  it("never runs ambient animation above 8 fps in background or 10 fps when focused", () => {
+    const fakeBg = createFakeClock(1000 / 144);
+    const bgScheduler = createFrameScheduler(() => bgScheduler.requestFrame("ambient"), fakeBg.clock);
+    const bgPower = createPowerController(inputs({ focused: false }));
+    bgScheduler.setAmbientFps(AMBIENT_FPS[bgPower.mode()]);
+    bgScheduler.requestFrame("ambient");
+    fakeBg.advance(10_000);
+    expect(bgScheduler.frameCount() / 10).toBeLessThanOrEqual(8);
+    expect(bgScheduler.frameCount() / 10).toBeGreaterThan(5);
+
+    const fakeIdle = createFakeClock(1000 / 144);
+    const idleScheduler = createFrameScheduler(() => idleScheduler.requestFrame("ambient"), fakeIdle.clock);
+    const idlePower = createPowerController(inputs({ focused: true }));
+    idleScheduler.setAmbientFps(AMBIENT_FPS[idlePower.mode()]);
+    idleScheduler.requestFrame("ambient");
+    fakeIdle.advance(10_000);
+    expect(idleScheduler.frameCount() / 10).toBeLessThanOrEqual(10);
+    expect(idleScheduler.frameCount() / 10).toBeGreaterThan(7);
+  });
+
+  it("maps background orbit policy cleanly across power modes", () => {
+    expect(orbitFpsForMode("active", "pause", 15)).toBeNull();
+    expect(orbitFpsForMode("idle", "throttle", 15)).toBeNull();
+    expect(orbitFpsForMode("frozen", "full", 20)).toBe(0);
+    expect(orbitFpsForMode("background", "full", 20)).toBeNull();
+    expect(orbitFpsForMode("background", "throttle", 18)).toBe(18);
+    expect(orbitFpsForMode("background", "pause", 20)).toBe(0);
   });
 });

@@ -95,3 +95,37 @@ export function useInAppPlayerTab(enabled: boolean): BrowserTab | null {
 
   return useMemo(() => (enabled ? inAppMediaToTab(media) : null), [enabled, media]);
 }
+
+/**
+ * Coarse playing boolean for the in-app player: flips only on play / pause / stop
+ * transitions, never on per-tick `currentTime` updates. Surfaces that only care
+ * whether a track is playing (like Space's scene & cards) use this so progress
+ * ticks never re-render the whole tree.
+ */
+export function useInAppPlaying(enabled: boolean): boolean {
+  const [playing, setPlaying] = useState(false);
+
+  useEffect(() => {
+    if (!enabled) {
+      setPlaying(false);
+      return;
+    }
+
+    let alive = true;
+    const apply = (media: InAppMedia | null | undefined) => {
+      if (!alive || !media) return;
+      const next = media.active && !media.loading && media.playbackState === "playing";
+      setPlaying((prev) => (prev === next ? prev : next));
+    };
+
+    const unlisten: Promise<UnlistenFn> = listen<InAppMedia>(INAPP_MEDIA_EVENT, (e) => apply(e.payload));
+    void invoke<InAppMedia>("inapp_get_media").then(apply).catch(() => {});
+
+    return () => {
+      alive = false;
+      void unlisten.then((fn) => fn());
+    };
+  }, [enabled]);
+
+  return enabled && playing;
+}

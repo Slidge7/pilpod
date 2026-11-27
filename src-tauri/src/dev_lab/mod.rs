@@ -27,6 +27,7 @@ const DEV_LAB_WINDOW: AuxWindowSpec = AuxWindowSpec {
     title: "PilPod Dev Lab",
     size: (1280.0, 860.0),
     min_size: (900.0, 600.0),
+    data_dir_name: None,
     on_built: None,
 };
 const POLL_INTERVAL_MS: u64 = 500;

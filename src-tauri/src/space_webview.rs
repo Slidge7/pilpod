@@ -36,7 +36,7 @@ use serde::Deserialize;
 use tauri::webview::{PageLoadEvent, WebviewBuilder};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, Webview, WebviewUrl};
 
-use crate::sky::SKY_LABEL;
+use crate::space::{self, SPACE_LABEL};
 
 /// The one live webview's label. Mirrored by `SPACE_LIVE_LABEL` in
 /// `src/features/sky/sections/space/engine/plugins/nativeWebview.ts`.
@@ -114,11 +114,11 @@ fn place(webview: &Webview, rect: WebviewRect) -> Result<(), String> {
         .map_err(|e| format!("size: {e}"))
 }
 
-/// Give keyboard focus back to the Sky page.
-fn refocus_sky(app: &AppHandle) {
-    if let Some(sky) = app.get_webview(SKY_LABEL) {
-        if let Err(e) = sky.set_focus() {
-            log::warn!("[space] refocus sky: {e}");
+/// Give keyboard focus back to the Space page.
+fn refocus_space(app: &AppHandle) {
+    if let Some(space_wv) = app.get_webview(SPACE_LABEL) {
+        if let Err(e) = space_wv.set_focus() {
+            log::warn!("[space] refocus space: {e}");
         }
     }
 }
@@ -129,18 +129,21 @@ fn open(app: &AppHandle, url: Url, rect: WebviewRect) -> Result<(), String> {
             webview
                 .navigate(url)
                 .map_err(|e| format!("navigate: {e}"))?;
-            refocus_sky(app);
+            refocus_space(app);
         }
         return place(&webview, rect);
     }
 
     let window = app
-        .get_window(SKY_LABEL)
-        .ok_or_else(|| "the Sky window is not open".to_string())?;
+        .get_window(SPACE_LABEL)
+        .ok_or_else(|| "the Space window is not open".to_string())?;
+
+    let data_dir = space::data_dir(app)?;
 
     #[allow(unused_mut)]
     let mut builder = WebviewBuilder::new(SPACE_LIVE_LABEL, WebviewUrl::External(url))
         .focused(false)
+        .data_directory(data_dir)
         .on_navigation(is_web)
         .on_page_load(|webview, payload| {
             if payload.event() != PageLoadEvent::Finished {
@@ -149,20 +152,19 @@ fn open(app: &AppHandle, url: Url, rect: WebviewRect) -> Result<(), String> {
             let url = payload.url().to_string();
             if let Err(e) = webview
                 .app_handle()
-                .emit_to(SKY_LABEL, EVT_LIVE_LOADED, url)
+                .emit_to(SPACE_LABEL, EVT_LIVE_LOADED, url)
             {
                 log::warn!("[space] live webview loaded announce failed: {e}");
             }
         });
 
-    // Every webview in the process must request the same WebView2 arguments or
-    // environment creation fails — see `inapp_player::agent::BROWSER_ARGS`.
+    // Match the parent Space window's WebView2 arguments within `space-webview`.
     #[cfg(windows)]
     {
         builder = builder.additional_browser_args(crate::inapp_player::agent::BROWSER_ARGS);
     }
 
-    // Added after the Sky page's own webview, so it sits on top of it.
+    // Added after the Space page's own webview, so it sits on top of it.
     window
         .add_child(
             builder,
@@ -170,7 +172,7 @@ fn open(app: &AppHandle, url: Url, rect: WebviewRect) -> Result<(), String> {
             LogicalSize::new(rect.width, rect.height),
         )
         .map_err(|e| format!("space webview: {e}"))?;
-    refocus_sky(app);
+    refocus_space(app);
     log::info!("[space] live webview opened");
     Ok(())
 }

@@ -206,8 +206,8 @@ export function SpaceWallsPanel({ wallState: ws, open, onOpenWallpaperSettings }
               className="sky-btn"
               onClick={ws.prevWallpaper}
               disabled={ws.availableCount < 2}
-              title="Previous PilPod wallpaper (updates main view & shifts all 4 walls)"
-              aria-label="Previous PilPod wallpaper"
+              title="Previous Space wallpaper (shifts all 4 walls)"
+              aria-label="Previous Space wallpaper"
             >
               <IconSkipBack />
               Prev
@@ -217,13 +217,31 @@ export function SpaceWallsPanel({ wallState: ws, open, onOpenWallpaperSettings }
               className="sky-btn"
               onClick={ws.nextWallpaper}
               disabled={ws.availableCount < 2}
-              title="Next PilPod wallpaper (updates main view & shifts all 4 walls)"
-              aria-label="Next PilPod wallpaper"
+              title="Next Space wallpaper (shifts all 4 walls)"
+              aria-label="Next Space wallpaper"
             >
               Next
               <IconSkipForward />
             </button>
-            {onOpenWallpaperSettings ? (
+            <button
+              type="button"
+              className="sky-btn sky-space-walls-panel__custom"
+              onClick={() => void ws.pickCustomWallpapers()}
+              title="Pick custom wall images for Space"
+            >
+              <IconFolderOpen />
+              Custom…
+            </button>
+            {ws.source === "custom" ? (
+              <button
+                type="button"
+                className="sky-link sky-space-walls-panel__manage"
+                onClick={ws.useBundledWallpapers}
+                title="Switch back to Space's built-in wallpapers"
+              >
+                Built-in
+              </button>
+            ) : onOpenWallpaperSettings ? (
               <button
                 type="button"
                 className="sky-link sky-space-walls-panel__manage"

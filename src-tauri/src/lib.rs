@@ -21,7 +21,9 @@ mod aux_window;
 // PilPod Sky, the window over everything. Shipped (not debug-only): it reads broadcast
 // state and acts through the dashboard's own commands, so it builds everywhere.
 mod sky;
-// Space's one live webview inside the Sky window (SPACE-41).
+// PilPod Space, standalone 3D spatial window in its own WebView2 environment.
+mod space;
+// Space's one live webview inside the standalone Space window (SPACE-41).
 mod space_webview;
 // Platform-neutral: pure file I/O + a state machine. The Windows-only pieces
 // (browser launching, registry paths) live behind cfg gates inside the module.

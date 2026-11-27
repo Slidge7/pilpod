@@ -4,7 +4,13 @@ import { devMetrics } from "../dev/devMetrics";
 import { SpaceWallSkybox } from "../lib/wallSkybox";
 import { createPointerMachine, type PointerMachine } from "./input/pointer";
 import { arrowAngle } from "./input/wheel";
-import { AMBIENT_FPS, createPowerController, type PowerController, type PowerMode } from "./power";
+import {
+  AMBIENT_FPS,
+  createPowerController,
+  orbitFpsForMode,
+  type PowerController,
+  type PowerMode,
+} from "./power";
 import { createFrameScheduler, type FrameClock, type FrameScheduler } from "./scheduler";
 import type { SpaceDom, SpaceEngine } from "./SpaceEngine";
 import type { ScreenRect } from "./plugins/types";
@@ -48,20 +54,34 @@ export class StageView {
     this.skybox = dom.skyboxCanvas ? new SpaceWallSkybox(dom.skyboxCanvas, () => engine.requestFrame()) : null;
     this.scheduler = createFrameScheduler((time) => this.frame(time), clock);
 
+    const pageHidden = () => typeof document !== "undefined" && document.visibilityState === "hidden";
+    const syncDormant = () => this.power.update({ dormant: isDormant() || pageHidden() });
+
     this.power = createPowerController({
-      dormant: isDormant(),
+      dormant: isDormant() || pageHidden(),
       sectionActive: true,
       focused: typeof document === "undefined" || document.hasFocus(),
       moving: false,
     });
     const applyMode = (mode: PowerMode) => {
       this.scheduler.setFrozen(mode === "frozen");
-      if (mode !== "frozen") this.scheduler.setAmbientFps(AMBIENT_FPS[mode]);
+      if (mode === "frozen") {
+        this.lastTime = 0;
+      } else {
+        this.scheduler.setAmbientFps(AMBIENT_FPS[mode]);
+        const orbitFps = orbitFpsForMode(mode, engine.backgroundOrbit, engine.backgroundOrbitFps);
+        this.scheduler.setOrbitFps(orbitFps);
+        if (orbitFps === 0) this.lastTime = 0;
+      }
       engine.setPowerMode(mode);
     };
     applyMode(this.power.mode());
     this.cleanups.push(this.power.subscribe(applyMode));
-    this.cleanups.push(subscribeDormancy((dormant) => this.power.update({ dormant })));
+    this.cleanups.push(subscribeDormancy(syncDormant));
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", syncDormant);
+      this.cleanups.push(() => document.removeEventListener("visibilitychange", syncDormant));
+    }
     if (SPACE_DEV_TOOLS) this.cleanups.push(devMetrics.subscribeDomCards(() => engine.requestFrame()));
 
     this.pointer = createPointerMachine({
@@ -268,6 +288,7 @@ export class StageView {
     if (this.dom.skyboxCanvas) {
       this.dom.skyboxCanvas.width = width;
       this.dom.skyboxCanvas.height = height;
+      this.skybox?.invalidate?.();
     }
   }
 
@@ -288,7 +309,7 @@ export class StageView {
     const workStart = SPACE_DEV_TOOLS ? performance.now() : 0;
     const dt = this.lastTime ? Math.min(0.05, (time - this.lastTime) / 1000) : 1 / 60;
     this.lastTime = time;
-    const { moving, ambient } = this.engine.renderFrame(
+    const { moving, orbitingOnly, ambient } = this.engine.renderFrame(
       this.ctx,
       dt,
       time / 1000,
@@ -306,13 +327,13 @@ export class StageView {
 
     if (SPACE_DEV_TOOLS) devMetrics.recordFrame(time, performance.now() - workStart);
 
-    // A selection alone costs no frames: only motion runs at the display rate, and
-    // the playing pulse runs capped by the power mode.
+    // Interactive motion runs at display rate; passive auto-orbit obeys the background
+    // orbit policy; the playing pulse runs capped by the power mode.
     this.power.update({ moving });
     if (this.wasMoving && !moving) this.engine.saveCamera();
     this.wasMoving = moving;
     if (moving) {
-      this.scheduler.requestFrame("motion");
+      this.scheduler.requestFrame(orbitingOnly ? "orbit" : "motion");
     } else if (ambient) {
       this.scheduler.requestFrame("ambient");
     } else {

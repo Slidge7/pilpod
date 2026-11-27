@@ -13,6 +13,7 @@ export type ResultGroupId = "commands" | "tabs" | "playlists" | "bookmarks" | "h
 
 export type CommandId =
   | `go:${SectionId}`
+  | "go:space"
   | "sync"
   | "pause-all"
   | "mute-all"

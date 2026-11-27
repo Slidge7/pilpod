@@ -321,6 +321,18 @@ describe("Space skybox WebGL context loss", () => {
       clearColor: () => {},
       viewport: () => {},
       clear: () => {},
+      uniform2f: () => {},
+      uniform1f: () => {},
+      uniform3f: () => {},
+      uniform4f: () => {},
+      activeTexture: () => {},
+      drawArrays: vi.fn(),
+      TRIANGLE_STRIP: 5,
+      TEXTURE0: 0,
+      TEXTURE1: 1,
+      TEXTURE2: 2,
+      TEXTURE3: 3,
+      TEXTURE4: 4,
       deleteTexture: () => {},
       deleteBuffer: () => {},
       deleteProgram: () => {},
@@ -332,11 +344,25 @@ describe("Space skybox WebGL context loss", () => {
 
   function fakeCanvas(gl: unknown) {
     const listeners = new Map<string, (event: Event) => void>();
+    const classes = new Set<string>();
     return {
       canvas: {
         getContext: () => gl,
         addEventListener: (type: string, fn: (event: Event) => void) => listeners.set(type, fn),
         removeEventListener: (type: string) => listeners.delete(type),
+        classList: {
+          toggle: (name: string, force?: boolean) => {
+            if (force === undefined) {
+              if (classes.has(name)) classes.delete(name);
+              else classes.add(name);
+            } else if (force) {
+              classes.add(name);
+            } else {
+              classes.delete(name);
+            }
+          },
+          contains: (name: string) => classes.has(name),
+        },
       } as unknown as HTMLCanvasElement,
       fire: (type: string) => {
         const event = { preventDefault: vi.fn() } as unknown as Event;
@@ -344,31 +370,97 @@ describe("Space skybox WebGL context loss", () => {
         return event;
       },
       listeners,
+      classes,
     };
   }
 
-  it("stops drawing when lost and uploads the dome again when restored", async () => {
+  it("stops drawing when lost, hides the lost placeholder, and uploads the dome again when restored", async () => {
     const { SpaceWallSkybox } = await import("../wallSkybox");
     const { gl, uploads } = fakeGl();
-    const { canvas, fire, listeners } = fakeCanvas(gl);
+    const { canvas, fire, listeners, classes } = fakeCanvas(gl);
     const restored = vi.fn();
     const skybox = new SpaceWallSkybox(canvas, restored);
     const dome = { key: "dome:a", canvas: { tag: "dome image" } as unknown as HTMLCanvasElement, aspect: 2 };
     skybox.setConfig({ enabled: true, shape: "dome", fit: "center", walls: null, dome });
     expect(skybox.hasWalls).toBe(true);
+    expect(classes.has("is-lost")).toBe(false);
     expect(uploads).toContain(dome.canvas);
 
     const lost = fire("webglcontextlost");
     expect(lost.preventDefault).toHaveBeenCalled();
     expect(skybox.hasWalls).toBe(false);
+    expect(classes.has("is-lost")).toBe(true);
 
     uploads.length = 0;
     fire("webglcontextrestored");
     expect(skybox.hasWalls).toBe(true);
+    expect(classes.has("is-lost")).toBe(false);
     expect(uploads).toContain(dome.canvas);
     expect(restored).toHaveBeenCalledOnce();
 
+    // Dispose frees GPU resources without calling loseContext(), which would permanently
+    // brick the <canvas> on re-attach (e.g. React.StrictMode double-mount or SPA remount).
+    const loseContext = vi.fn();
+    (gl as Record<string, unknown>).getExtension = (name: string) =>
+      name === "WEBGL_lose_context" ? { loseContext } : null;
+
     skybox.dispose();
     expect(listeners.size).toBe(0);
+    expect(loseContext).not.toHaveBeenCalled();
+  });
+
+  it("skips gl.drawArrays on unchanged pulse-only frames and redraws on camera, theme, resize or config change", async () => {
+    const { SpaceWallSkybox } = await import("../wallSkybox");
+    const { gl } = fakeGl();
+    const { canvas, fire } = fakeCanvas(gl);
+    const skybox = new SpaceWallSkybox(canvas);
+    const dome = { key: "dome:a", canvas: { tag: "dome image" } as unknown as HTMLCanvasElement, aspect: 2 };
+    const cfg = { enabled: true, shape: "dome" as const, fit: "center" as const, walls: null, dome };
+    skybox.setConfig(cfg);
+
+    const cam = new SpaceCamera();
+    cam.resize(1200, 800);
+    const bounds = { minX: -200, maxX: 2000, minZ: -200, maxZ: 1200 };
+    const drawArrays = gl.drawArrays as ReturnType<typeof vi.fn>;
+
+    // First draw executes WebGL drawArrays.
+    const room1 = skybox.render(cam, bounds, true, "#8b5cf6");
+    expect(room1).not.toBeNull();
+    expect(drawArrays).toHaveBeenCalledTimes(1);
+
+    // Identical pulse-only frame skips WebGL drawArrays and returns cached room bounds.
+    const room2 = skybox.render(cam, bounds, true, "#8b5cf6");
+    expect(room2).toEqual(room1);
+    expect(drawArrays).toHaveBeenCalledTimes(1);
+
+    // Camera move redraws.
+    cam.current.yaw += 0.1;
+    skybox.render(cam, bounds, true, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(2);
+
+    // Theme change redraws.
+    skybox.render(cam, bounds, false, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(3);
+
+    // Canvas backing-store resize redraws.
+    gl.drawingBufferWidth = 200;
+    skybox.render(cam, bounds, false, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(4);
+
+    // Explicit invalidate / setConfig / context restore each trigger a redraw.
+    skybox.invalidate();
+    skybox.render(cam, bounds, false, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(5);
+
+    skybox.setConfig(cfg);
+    skybox.render(cam, bounds, false, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(6);
+
+    fire("webglcontextlost");
+    fire("webglcontextrestored");
+    skybox.render(cam, bounds, false, "#8b5cf6");
+    expect(drawArrays).toHaveBeenCalledTimes(7);
+
+    skybox.dispose();
   });
 });

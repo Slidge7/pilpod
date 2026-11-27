@@ -98,4 +98,38 @@ describe("Space frame scheduler", () => {
     expect(fake.pendingFrames()).toBe(0);
     expect(fake.pendingTimers()).toBe(0);
   });
+
+  it("runs orbit at display rate when uncapped, throttles when capped, and pauses/resumes cleanly", () => {
+    const fake = createFakeClock();
+    const scheduler = createFrameScheduler(() => scheduler.requestFrame("orbit"), fake.clock);
+    scheduler.requestFrame("orbit");
+    fake.advance(1000);
+    expect(scheduler.frameCount()).toBeGreaterThanOrEqual(59);
+
+    // Throttle to 20 fps.
+    const beforeThrottle = scheduler.frameCount();
+    scheduler.setOrbitFps(20);
+    fake.advance(5000);
+    const throttledRate = (scheduler.frameCount() - beforeThrottle) / 5;
+    expect(throttledRate).toBeLessThanOrEqual(20);
+    expect(throttledRate).toBeGreaterThan(14);
+
+    // Pause orbit (0 fps): no more orbit frames until resumed.
+    scheduler.setOrbitFps(0);
+    fake.tick(); // flush any in-flight rAF
+    const beforePause = scheduler.frameCount();
+    fake.advance(5000);
+    expect(scheduler.frameCount()).toBe(beforePause);
+
+    // Interactive motion still cuts through while orbit is paused.
+    scheduler.requestFrame("motion");
+    fake.tick();
+    expect(scheduler.frameCount()).toBe(beforePause + 1);
+
+    // Resume uncapped orbit.
+    const beforeResume = scheduler.frameCount();
+    scheduler.setOrbitFps(null);
+    fake.advance(1000);
+    expect(scheduler.frameCount() - beforeResume).toBeGreaterThanOrEqual(59);
+  });
 });

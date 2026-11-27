@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import {
   AERIAL_SPEEDS,
   AERIAL_VIEW_PRESETS,
@@ -50,6 +51,10 @@ export type SpaceWallSettings = {
   enabled: boolean;
   shape: SpaceWallShape;
   fit: SpaceWallFit;
+  /** Independent 4-wall / cylinder wallpaper source for Space (decoupled from Dashboard). */
+  wallSource: "default" | "custom";
+  wallSelection: string | null;
+  wallCustomPaths: readonly string[];
   domeSelection: string | null;
   domeCustomPath: string | null;
   domeSource: "bundled" | "custom";
@@ -74,6 +79,9 @@ export const DEFAULT_SETTINGS: SpaceSettings = {
     enabled: true,
     shape: "dome",
     fit: "center",
+    wallSource: "default",
+    wallSelection: null,
+    wallCustomPaths: [],
     domeSelection: null,
     domeCustomPath: null,
     domeSource: "bundled",
@@ -127,6 +135,9 @@ export function validateCamera(value: unknown): CameraState | null {
   return camera;
 }
 
+const stringList = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
+
 export function validateSettings(value: unknown): SpaceSettings {
   const raw = isRecord(value) ? value : {};
   const aerial = isRecord(raw.aerial) ? raw.aerial : {};
@@ -144,6 +155,9 @@ export function validateSettings(value: unknown): SpaceSettings {
       enabled: typeof walls.enabled === "boolean" ? walls.enabled : d.walls.enabled,
       shape: oneOf(walls.shape, SPACE_WALL_SHAPE_OPTIONS, d.walls.shape),
       fit: oneOf(walls.fit, SPACE_WALL_FIT_OPTIONS, d.walls.fit),
+      wallSource: walls.wallSource === "custom" ? "custom" : "default",
+      wallSelection: textOrNull(walls.wallSelection),
+      wallCustomPaths: stringList(walls.wallCustomPaths),
       domeSelection: textOrNull(walls.domeSelection),
       domeCustomPath: textOrNull(walls.domeCustomPath),
       domeSource: walls.domeSource === "custom" ? "custom" : "bundled",
@@ -211,6 +225,8 @@ export type SettingsStore = {
   get: () => SpaceSettings;
   /** Replace part of the settings. Memory updates at once; storage after `delayMs`. */
   update: (change: (current: SpaceSettings) => SpaceSettings) => void;
+  /** Replace settings from an asynchronous host store (e.g. disk file) unless already edited locally. */
+  hydrate: (raw: unknown) => void;
   /** Write now if a write is waiting. */
   flush: () => void;
   subscribe: (listener: () => void) => () => void;
@@ -220,6 +236,8 @@ export type SettingsStoreOptions = {
   delayMs?: number;
   setTimeout?: (callback: () => void, ms: number) => unknown;
   clearTimeout?: (handle: unknown) => void;
+  /** Optional host persistence hook (e.g. Tauri file store) called on every write. */
+  onWrite?: (json: string) => void;
 };
 
 export function createSettingsStore(storage: SettingsStorage, options: SettingsStoreOptions = {}): SettingsStore {
@@ -229,19 +247,26 @@ export function createSettingsStore(storage: SettingsStorage, options: SettingsS
   const listeners = new Set<() => void>();
   const loaded = loadSettings(storage);
   let settings = loaded.settings;
+  let dirty = false;
   let timer: unknown = null;
 
-  const write = () => {
-    timer = null;
+  const persistLocal = (json: string) => {
     try {
-      storage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+      storage.setItem(SETTINGS_KEY, json);
     } catch {
       /* storage full or unavailable: settings still apply for this session */
     }
   };
 
+  const write = () => {
+    timer = null;
+    const json = JSON.stringify(settings);
+    persistLocal(json);
+    options.onWrite?.(json);
+  };
+
   // Persist the migrated record once, so the old keys are read only the first time.
-  if (loaded.migrated) write();
+  if (loaded.migrated) persistLocal(JSON.stringify(settings));
 
   return {
     get: () => settings,
@@ -249,7 +274,14 @@ export function createSettingsStore(storage: SettingsStorage, options: SettingsS
       const next = change(settings);
       if (next === settings) return;
       settings = next;
+      dirty = true;
       if (timer === null) timer = schedule(write, delayMs);
+      for (const listener of [...listeners]) listener();
+    },
+    hydrate(raw) {
+      if (dirty || !isRecord(raw)) return;
+      settings = validateSettings(raw);
+      persistLocal(JSON.stringify(settings));
       for (const listener of [...listeners]) listener();
     },
     flush() {
@@ -267,14 +299,64 @@ export function createSettingsStore(storage: SettingsStorage, options: SettingsS
 }
 
 let shared: SettingsStore | null = null;
+let hydrationPromise: Promise<void> | null = null;
 
 /** The settings store for this window, created on first use. */
 export function spaceSettings(): SettingsStore {
   if (!shared) {
     const storage: SettingsStorage =
       typeof localStorage === "undefined" ? { getItem: () => null, setItem: () => {} } : localStorage;
-    shared = createSettingsStore(storage);
+    shared = createSettingsStore(storage, {
+      onWrite: (json) => {
+        void invoke("space_settings_save", { json }).catch(() => {});
+      },
+    });
     if (typeof window !== "undefined") window.addEventListener("pagehide", () => shared?.flush());
   }
   return shared;
+}
+
+/**
+ * Load Space's disk-backed settings (`space_settings.json`) into the shared store.
+ * Returns a shared promise so callers (including React StrictMode double-effects)
+ * can await hydration once before mounting the stage.
+ */
+export function hydrateSpaceSettingsFromDisk(): Promise<void> {
+  if (!hydrationPromise) {
+    hydrationPromise = (async () => {
+      try {
+        const raw = await invoke<string | null>("space_settings_get");
+        if (!raw) return;
+        spaceSettings().hydrate(JSON.parse(raw));
+      } catch {
+        /* not running under Tauri or unreadable — local storage fallback stays active */
+      }
+    })();
+  }
+  return hydrationPromise;
+}
+
+/** True when `storage` contains any saved Space setting (new key or any legacy key). */
+export function hasStoredSpaceSettings(storage: SettingsStorage): boolean {
+  if (read(storage, SETTINGS_KEY) !== null) return true;
+  return Object.values(LEGACY_KEYS).some((key) => read(storage, key) !== null);
+}
+
+/**
+ * One-time migration from `main`'s `localStorage` into Rust's `space_settings.json`.
+ * Runs quietly on `main` startup: if the file does not exist yet and `localStorage`
+ * holds saved Space settings, writes the validated record to disk so the isolated
+ * Space window inherits every saved card position, camera and wall choice.
+ */
+export async function migrateSpaceSettingsToDisk(): Promise<void> {
+  if (typeof localStorage === "undefined") return;
+  if (!hasStoredSpaceSettings(localStorage)) return;
+  try {
+    const existing = await invoke<string | null>("space_settings_get");
+    if (existing !== null) return;
+    const { settings } = loadSettings(localStorage);
+    await invoke("space_settings_save", { json: JSON.stringify(settings) });
+  } catch {
+    /* not running under Tauri or disk unavailable — ignore */
+  }
 }

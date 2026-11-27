@@ -62,7 +62,12 @@ import {
 } from "./render/domPlacer";
 import { easeInOut, presentationBox, stepPresentation, type Presentation } from "./motion/presentation";
 import { browserFrameClock, type FrameClock, type FrameKind } from "./scheduler";
-import type { PowerMode } from "./power";
+import {
+  DEFAULT_BACKGROUND_ORBIT_FPS,
+  DEFAULT_BACKGROUND_ORBIT_POLICY,
+  type BackgroundOrbitPolicy,
+  type PowerMode,
+} from "./power";
 import { PluginHost } from "./plugins/host";
 import { readonlyCamera, type ScreenRect, type SpacePluginFactory } from "./plugins/types";
 import { StageView } from "./StageView";
@@ -112,6 +117,10 @@ export type SpaceDom = {
 export type SpaceEngineOptions = {
   settings?: SettingsStore;
   clock?: FrameClock;
+  /** How continuous auto-circling behaves when the window is visible but unfocused. Default: "full". */
+  backgroundOrbit?: BackgroundOrbitPolicy;
+  /** FPS cap used when `backgroundOrbit === "throttle"`. Default: 20. */
+  backgroundOrbitFps?: number;
 };
 
 /** Canvas resolution while the camera moves; full resolution again on the frame it settles. */
@@ -146,6 +155,8 @@ export class SpaceEngine {
   readonly mounts = new CardMounts();
   /** Per-card lift, scale, glow and tilt, eased toward targets (P4). */
   readonly motion = new CardMotion();
+  readonly backgroundOrbit: BackgroundOrbitPolicy;
+  readonly backgroundOrbitFps: number;
   private pausedTrackKey: string | null = null;
   private readonly ruleContext: RuleContext = {
     focusedCardId: null,
@@ -198,6 +209,8 @@ export class SpaceEngine {
   constructor(options: SpaceEngineOptions = {}) {
     this.settings = options.settings ?? spaceSettings();
     this.clock = options.clock ?? browserFrameClock;
+    this.backgroundOrbit = options.backgroundOrbit ?? DEFAULT_BACKGROUND_ORBIT_POLICY;
+    this.backgroundOrbitFps = Math.max(1, options.backgroundOrbitFps ?? DEFAULT_BACKGROUND_ORBIT_FPS);
     this.selection = createSelectionStore(EMPTY_SELECTION);
     this.plugins = new PluginHost({
       world: () => this.world,
@@ -230,6 +243,7 @@ export class SpaceEngine {
   }
 
   private applyWorld(world: SpaceWorld): void {
+    if (world === this.world) return;
     // A live update that moves nothing on screen costs no frame (see sameScene).
     let redraw = !sameScene(this.world, world, this.playingTrackKey);
     this.world = world;
@@ -756,7 +770,7 @@ export class SpaceEngine {
     skybox: SpaceWallSkybox | null,
     dom: SpaceDom,
     setResolution: (scale: number) => number,
-  ): { moving: boolean; ambient: boolean } {
+  ): { moving: boolean; orbitingOnly: boolean; ambient: boolean } {
     const cam = this.camera;
     const world = this.world;
     const selection = this.selection.get();
@@ -862,7 +876,16 @@ export class SpaceEngine {
     this.plugins.frame({ dt, time: timeSec, cameraMoving, moving });
     if (dev) this.lap("place");
 
-    return { moving, ambient: ambient && !this.reducedMotion };
+    const orbitingOnly =
+      moving &&
+      cam.orbitActive &&
+      !cam.isFlying &&
+      !this.cardDrag &&
+      this.keys.size === 0 &&
+      !this.motion.moving &&
+      !presenting;
+
+    return { moving, orbitingOnly, ambient: ambient && !this.reducedMotion };
   }
 
   /** Move the presented card one frame. Returns whether it is still animating. */

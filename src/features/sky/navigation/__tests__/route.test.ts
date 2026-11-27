@@ -4,7 +4,7 @@ import { DEFAULT_SECTION, initialRoute, isSectionId, navigate } from "../route";
 describe("route", () => {
   it("restores a stored section and rejects anything else", () => {
     expect(initialRoute("bookmarks").section).toBe("bookmarks");
-    expect(initialRoute("space").section).toBe("space");
+    expect(initialRoute("space").section).toBe(DEFAULT_SECTION);
     expect(initialRoute("nope").section).toBe(DEFAULT_SECTION);
     expect(initialRoute(null).section).toBe(DEFAULT_SECTION);
     expect(isSectionId(42)).toBe(false);

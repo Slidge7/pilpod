@@ -3,8 +3,6 @@ import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   prettyWallpaperName,
-  useAppearance,
-  useWallpaperSettings,
   wallpaperBaseName,
   type WallpaperSource,
 } from "../../../../media-dashboard";
@@ -75,12 +73,16 @@ export type SpaceWallState = {
   active: boolean;
   /** Friendly label of the active environment (360° Dome name or Wall 0 name). */
   activeLabel: string | null;
-  /** Number of wallpapers available in PilPod's active 4-wall source. */
+  /** Number of wallpapers available in Space's active 4-wall source. */
   availableCount: number;
   /** Wallpaper source ("default" built-in or "custom" user images) for 4-wall/cylinder modes. */
   source: WallpaperSource;
   prevWallpaper: () => void;
   nextWallpaper: () => void;
+  /** Pick custom wall images for Space's own 4-wall/cylinder modes. */
+  pickCustomWallpapers: () => Promise<void>;
+  /** Switch Space's 4-wall/cylinder modes back to built-in wallpapers. */
+  useBundledWallpapers: () => void;
 };
 
 /**
@@ -302,26 +304,50 @@ async function fetchDomeAsset(target: SpaceDomeTarget): Promise<WallTextureAsset
   return resolved;
 }
 
+/** Read and follow the document's live dark/light class (works in any WebView2 environment). */
+function useDocumentAppearance(): AppearanceMode {
+  const read = (): AppearanceMode =>
+    typeof document === "undefined" || document.documentElement.classList.contains("dark") ? "dark" : "light";
+  const [mode, setMode] = useState<AppearanceMode>(read);
+  useEffect(() => {
+    if (typeof document === "undefined" || typeof MutationObserver === "undefined") return;
+    const sync = () => setMode(read());
+    sync();
+    const obs = new MutationObserver(sync);
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+  return mode;
+}
+
 /**
- * Loads PilPod's wallpapers and 360° equirectangular environments for the 3D Space view:
+ * Loads Space's own independent wallpapers and 360° equirectangular environments:
  * - In `dome` mode: loads the selected bundled 360° panorama (or custom user 360° image) at 4096×2048.
- * - In `cylinder` and `box` modes: Wall 0 matches the main view's active wallpaper (`i`), and
- *   Walls 1..3 show `i + 1`, `i + 2`, `i + 3` from PilPod's wallpaper list.
- *
- * Uses `useWallpaperSettings` (never `useWallpaper`) so Sky never starts a
- * duplicate auto-switch timer alongside the dashboard.
+ * - In `cylinder` and `box` modes: uses Space's own wall wallpaper source/selection (stored in
+ *   SpaceWallSettings, completely independent of the Dashboard's wallpaper), assigning
+ *   Wall 0 = active index `i`, Walls 1..3 = `i + 1`, `i + 2`, `i + 3`.
  */
 export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
-  const { appearance } = useAppearance();
-  const wp = useWallpaperSettings();
+  const appearance = useDocumentAppearance();
   // Persistent wall choices live in the Space settings store (store/settings.ts).
   const wallSettings = useSpaceSettings((settings) => settings.walls);
-  const { enabled, shape, fit, domeCustomPath, domeYawDeg, domeHorizonDeg } = wallSettings;
+  const {
+    enabled,
+    shape,
+    fit,
+    wallSource,
+    wallSelection,
+    wallCustomPaths,
+    domeCustomPath,
+    domeYawDeg,
+    domeHorizonDeg,
+  } = wallSettings;
   const domeSelected = wallSettings.domeSelection;
   const domeUseCustom = wallSettings.domeSource === "custom";
   const updateWalls = useCallback((change: Partial<SpaceWallSettings>) => {
     spaceSettings().update((settings) => ({ ...settings, walls: { ...settings.walls, ...change } }));
   }, []);
+  const [bundledWallNames, setBundledWallNames] = useState<string[]>([]);
   const [walls, setWalls] = useState<
     readonly [WallTextureAsset, WallTextureAsset, WallTextureAsset, WallTextureAsset] | null
   >(null);
@@ -338,9 +364,17 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     [updateWalls],
   );
 
-  // Discover bundled 360° panoramas once.
+  // Discover bundled wallpapers and 360° panoramas once.
   useEffect(() => {
     let cancelled = false;
+    void invoke<string[]>("list_wallpapers")
+      .then((list) => {
+        if (cancelled) return;
+        setBundledWallNames(Array.isArray(list) ? list : []);
+      })
+      .catch((err) => {
+        console.error("[space-wallpaper] failed to list bundled wallpapers:", err);
+      });
     void invoke<string[]>("list_wallpapers_360")
       .then((list) => {
         if (cancelled) return;
@@ -354,18 +388,17 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     };
   }, []);
 
-  // ── 4-wall / Cylinder wallpaper loading ───────────────────────────────────
+  // ── 4-wall / Cylinder wallpaper loading (Space's own source) ──────────────
+  const activeSource: WallpaperSource =
+    wallSource === "custom" && wallCustomPaths.length > 0 ? "custom" : "default";
+  const availableWallNames = activeSource === "custom" ? wallCustomPaths : bundledWallNames;
   const needsFourWalls = enabled && (shape === "box" || shape === "cylinder");
-  // `wp.current` is the chosen wallpaper name, not a React ref; read it into a plain value so the
-  // dependency list is checked like any other value.
-  const wpNames = wp.names;
-  const wpCurrent = wp.current;
   const wallNames = useMemo(
-    () => resolveSpaceWallNames(needsFourWalls, wpNames, wpCurrent),
-    [needsFourWalls, wpNames, wpCurrent],
+    () => resolveSpaceWallNames(needsFourWalls, availableWallNames, wallSelection),
+    [needsFourWalls, availableWallNames, wallSelection],
   );
 
-  const wallSignature = wallNames ? `${wp.source}|${appearance}|${wallNames.join("|")}` : "";
+  const wallSignature = wallNames ? `${activeSource}|${appearance}|${wallNames.join("|")}` : "";
   const latestNamesRef = useRef(wallNames);
   latestNamesRef.current = wallNames;
 
@@ -380,7 +413,7 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     let cancelled = false;
     const unique = Array.from(new Set(targetNames));
 
-    void Promise.all(unique.map((name) => fetchWallAsset(wp.source, appearance, name))).then((loaded) => {
+    void Promise.all(unique.map((name) => fetchWallAsset(activeSource, appearance, name))).then((loaded) => {
       if (cancelled) return;
       const byName = new Map<string, WallTextureAsset>();
       unique.forEach((name, idx) => {
@@ -403,7 +436,7 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     return () => {
       cancelled = true;
     };
-  }, [enabledInView, wallSignature, wp.source, appearance]);
+  }, [enabledInView, wallSignature, activeSource, appearance]);
 
   // ── 360° Dome panorama loading ────────────────────────────────────────────
   const domeTarget = useMemo(
@@ -497,24 +530,38 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
     return base ? prettyWallpaperName(base) : null;
   }, [enabled, shape, domeTarget, primaryWallName]);
 
-  // Prev / Next for 4-wall & Cylinder modes update the main view's wallpaper so Wall 0 = main view and Walls 1..3 = +1, +2, +3.
-  const prevWallpaper = useCallback(() => {
-    if (!enabled) setEnabled(true);
-    if (!wp.current && wp.names.length > 1) {
-      wp.select(wp.names[wp.names.length - 1]);
-      return;
-    }
-    wp.prev();
-  }, [enabled, setEnabled, wp]);
+  // Prev / Next step through Space's own 4-wall/cylinder wallpaper list without touching Dashboard.
+  const stepWall = useCallback(
+    (dir: 1 | -1) => {
+      if (!enabled) setEnabled(true);
+      const next = stepSpaceDomeName(availableWallNames, wallSelection, dir);
+      if (!next) return;
+      updateWalls({ wallSelection: next });
+    },
+    [enabled, setEnabled, availableWallNames, wallSelection, updateWalls],
+  );
+  const prevWallpaper = useCallback(() => stepWall(-1), [stepWall]);
+  const nextWallpaper = useCallback(() => stepWall(1), [stepWall]);
 
-  const nextWallpaper = useCallback(() => {
-    if (!enabled) setEnabled(true);
-    if (!wp.current && wp.names.length > 1) {
-      wp.select(wp.names[1]);
-      return;
+  const pickCustomWallpapers = useCallback(async () => {
+    try {
+      const picked = await open({
+        multiple: true,
+        directory: false,
+        filters: [{ name: "Wall Images", extensions: [...DOME_IMAGE_EXTENSIONS] }],
+      });
+      const list = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+      if (list.length === 0) return;
+      if (!enabled) setEnabled(true);
+      updateWalls({ wallSource: "custom", wallCustomPaths: list, wallSelection: list[0] });
+    } catch (err) {
+      console.error("[space-wallpaper] pickCustomWallpapers failed:", err);
     }
-    wp.next();
-  }, [enabled, setEnabled, wp]);
+  }, [enabled, setEnabled, updateWalls]);
+
+  const useBundledWallpapers = useCallback(() => {
+    updateWalls({ wallSource: "default", wallSelection: bundledWallNames[0] ?? null });
+  }, [updateWalls, bundledWallNames]);
 
   const domeCurrent = domeTarget?.source === "bundled" ? domeTarget.value : null;
   const domeIsCustom = domeTarget?.source === "custom";
@@ -545,10 +592,12 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
       clearCustomDome,
       active,
       activeLabel,
-      availableCount: wp.names.length,
-      source: wp.source,
+      availableCount: availableWallNames.length,
+      source: activeSource,
       prevWallpaper,
       nextWallpaper,
+      pickCustomWallpapers,
+      useBundledWallpapers,
     }),
     [
       enabled,
@@ -574,10 +623,12 @@ export function useSpaceWallpapers(enabledInView = true): SpaceWallState {
       clearCustomDome,
       active,
       activeLabel,
-      wp.names.length,
-      wp.source,
+      availableWallNames.length,
+      activeSource,
       prevWallpaper,
       nextWallpaper,
+      pickCustomWallpapers,
+      useBundledWallpapers,
     ],
   );
 }

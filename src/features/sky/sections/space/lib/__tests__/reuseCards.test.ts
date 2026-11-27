@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildSpaceWorld } from "../layout";
-import { createCardReuser } from "../reuseCards";
+import { createCardReuser, createWorldCache } from "../reuseCards";
 import { scaleFixtureBrowsers } from "../../dev/scaleFixture";
 import { browser, tab } from "../../testing/world";
 
@@ -35,5 +35,44 @@ describe("reusing unchanged cards across world rebuilds", () => {
     );
     expect(third.cards[0]).not.toBe(moved.cards[0]);
     expect(third.cards[0].kind === "tab" && third.cards[0].tab.media?.playbackState).toBe("playing");
+  });
+});
+
+describe("world cache skips buildSpaceWorld on progress-only updates (SPACE-107)", () => {
+  it("reuses the exact world on sub-second ticks and patches only the playing card on whole-second ticks", () => {
+    const buildSpy = vi.fn(buildSpaceWorld);
+    const cached = createWorldCache(buildSpy);
+    const playlists: [] = [];
+    const media: [] = [];
+    const positions = {};
+
+    const makeTabs = (currentTime: number) => [
+      { ...tab(1, 1), media: { playbackState: "playing" as const, duration: 180, currentTime } },
+      tab(2, 1),
+    ];
+
+    const r1 = cached([browser("brave", makeTabs(10.1))], playlists, media, positions);
+    expect(r1.rebuilt).toBe(true);
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+
+    // Sub-second tick (10.1 -> 10.6): exact same world reference, zero buildSpaceWorld calls.
+    const r2 = cached([browser("brave", makeTabs(10.6))], playlists, media, positions);
+    expect(r2.rebuilt).toBe(false);
+    expect(r2.world).toBe(r1.world);
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+
+    // Whole-second tick (10.6 -> 11.2): patches only card 0 without running buildSpaceWorld.
+    const r3 = cached([browser("brave", makeTabs(11.2))], playlists, media, positions);
+    expect(r3.rebuilt).toBe(false);
+    expect(buildSpy).toHaveBeenCalledTimes(1);
+    expect(r3.world.cards[0]).not.toBe(r1.world.cards[0]);
+    expect(r3.world.cards[1]).toBe(r1.world.cards[1]);
+    expect(r3.world.cards[0].kind === "tab" && r3.world.cards[0].tab.media?.currentTime).toBe(11.2);
+
+    // Structural change (new tab opened): runs buildSpaceWorld again.
+    const r4 = cached([browser("brave", [...makeTabs(11.5), tab(3, 1)])], playlists, media, positions);
+    expect(r4.rebuilt).toBe(true);
+    expect(buildSpy).toHaveBeenCalledTimes(2);
+    expect(r4.world.cards).toHaveLength(3);
   });
 });

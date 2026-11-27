@@ -4,6 +4,7 @@ import {
   LEGACY_KEYS,
   SETTINGS_KEY,
   createSettingsStore,
+  hasStoredSpaceSettings,
   loadSettings,
   validateSettings,
   type SettingsStorage,
@@ -71,6 +72,9 @@ describe("Space settings migration", () => {
         enabled: false,
         shape: "cylinder",
         fit: "mirror",
+        wallSource: "default",
+        wallSelection: null,
+        wallCustomPaths: [],
         domeSelection: "aurora.jpg",
         domeCustomPath: "C:\\pics\\sky.jpg",
         domeSource: "custom",
@@ -172,5 +176,36 @@ describe("Space settings store", () => {
     store.subscribe(() => notified++);
     store.update((s) => s);
     expect(notified).toBe(0);
+  });
+
+  it("calls onWrite on debounced/flushed writes and supports hydrate before local edits", () => {
+    const storage = memoryStorage();
+    const timers = manualTimers();
+    const written: string[] = [];
+    const store = createSettingsStore(storage, { ...timers, onWrite: (json) => written.push(json) });
+
+    // Hydrate from disk before any local edit updates memory and notifies subscribers.
+    let notified = 0;
+    store.subscribe(() => notified++);
+    store.hydrate({
+      walls: { wallSource: "custom", wallSelection: "C:\\w\\1.jpg", wallCustomPaths: ["C:\\w\\1.jpg", 42] },
+    });
+    expect(notified).toBe(1);
+    expect(store.get().walls.wallSource).toBe("custom");
+    expect(store.get().walls.wallCustomPaths).toEqual(["C:\\w\\1.jpg"]);
+
+    // Local edits take precedence over any late hydrate and trigger onWrite on flush.
+    store.update((s) => ({ ...s, aerial: { ...s.aerial, speed: "fast" } }));
+    store.hydrate({ aerial: { speed: "slow" } });
+    expect(store.get().aerial.speed).toBe("fast");
+    store.flush();
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0]).aerial.speed).toBe("fast");
+  });
+
+  it("detects whether storage holds any saved or legacy Space settings", () => {
+    expect(hasStoredSpaceSettings(memoryStorage())).toBe(false);
+    expect(hasStoredSpaceSettings(memoryStorage({ [SETTINGS_KEY]: "{}" }))).toBe(true);
+    expect(hasStoredSpaceSettings(memoryStorage({ [LEGACY_KEYS.camera]: "{}" }))).toBe(true);
   });
 });

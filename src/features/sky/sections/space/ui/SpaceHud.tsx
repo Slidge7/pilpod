@@ -1,6 +1,15 @@
 import { useEffect, useMemo, useRef, type CSSProperties } from "react";
 import "./SpaceHud.css";
-import { IconChevronRight, IconGlobe, IconX } from "../../../../../shared/ui/icons";
+import {
+  IconChevronRight,
+  IconClose,
+  IconGlobe,
+  IconMaximize,
+  IconMinimize,
+  IconSky,
+  IconX,
+} from "../../../../../shared/ui/icons";
+import { useWindowChrome } from "../../../shell/useWindowChrome";
 import type { SpaceEngine } from "../engine/SpaceEngine";
 import { AERIAL_SPEEDS, AERIAL_VIEW_PRESETS } from "../lib/camera";
 import { isSpaceEscape } from "../lib/escape";
@@ -25,6 +34,7 @@ const hue = (value: number | undefined) =>
  * tab stepper. All actions go to the engine; nothing here touches the camera.
  */
 export function SpaceHud({ engine, world, selection, playingCount, onBack }: Props) {
+  const chrome = useWindowChrome();
   const searchInput = useRef<HTMLInputElement>(null);
   const aerial = useSpaceSettings((settings) => settings.aerial);
   const { townId, areaId, focusedCardId, query, orbiting } = selection;
@@ -78,7 +88,11 @@ export function SpaceHud({ engine, world, selection, playingCount, onBack }: Pro
     <>
       <div className="sky-space-hud-left" data-space-ui>
         <div className="sky-space-hud-row">
-          <button type="button" className="sky-btn sky-space-back" onClick={onBack}>
+          <div className="sky-space-drag-chip" data-tauri-drag-region title="Drag to move the Space window">
+            <IconSky />
+            <span data-tauri-drag-region>Space</span>
+          </div>
+          <button type="button" className="sky-btn sky-space-back" onClick={onBack} title="Open PilPod Sky window">
             <IconGlobe />
             Sky view
           </button>
@@ -250,6 +264,36 @@ export function SpaceHud({ engine, world, selection, playingCount, onBack }: Pro
             </button>
           </div>
         ) : null}
+
+        <div className="sky-space-window-controls" role="group" aria-label="Window controls">
+          <button
+            type="button"
+            className="sky-window-btn"
+            onClick={chrome.minimize}
+            title="Minimize"
+            aria-label="Minimize"
+          >
+            <IconMinimize />
+          </button>
+          <button
+            type="button"
+            className="sky-window-btn"
+            onClick={chrome.toggleMaximize}
+            title="Maximize"
+            aria-label="Maximize"
+          >
+            <IconMaximize />
+          </button>
+          <button
+            type="button"
+            className="sky-window-btn sky-window-btn--close"
+            onClick={chrome.close}
+            title="Close Space"
+            aria-label="Close Space"
+          >
+            <IconClose />
+          </button>
+        </div>
       </div>
     </>
   );
