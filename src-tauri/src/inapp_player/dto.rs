@@ -61,6 +61,9 @@ pub struct StageCommand {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StageReport {
+    pub video_id: String,
+    #[serde(default)]
+    pub failed: bool,
     #[serde(default)]
     pub playback_state: String,
     #[serde(default)]
@@ -128,7 +131,7 @@ impl InAppMediaDto {
     pub fn from_session(s: &InAppSession) -> Self {
         Self {
             active: true,
-            loading: !s.has_media,
+            loading: !s.has_media && !s.stage_failed,
             url: s.url.clone(),
             title: if s.media_title.is_empty() {
                 s.page_title.clone()
@@ -167,6 +170,38 @@ mod tests {
         let dto = InAppMediaDto::from_session(&s);
         assert!(!dto.loading);
         assert_eq!(dto.title, "Track");
+    }
+
+    #[test]
+    fn failed_embed_stops_loading_and_preserves_audio_for_retry() {
+        let mut s = InAppSession::opening("https://www.youtube.com/watch?v=abc123");
+        s.video_id = Some("abc123".into());
+        let playing = StageReport {
+            video_id: "abc123".into(),
+            playback_state: "playing".into(),
+            has_media: true,
+            volume: 5.0,
+            duration: 108.0,
+            current_time: 44.0,
+            ..Default::default()
+        };
+        s.apply_stage(&playing);
+        let failure = serde_json::from_str(r#"{"videoId":"abc123","failed":true}"#).unwrap();
+        s.apply_stage(&failure);
+        let dto = InAppMediaDto::from_session(&s);
+        assert!(dto.active && !dto.loading && !dto.can_seek);
+        assert_eq!(dto.playback_state, "none");
+        assert_eq!(dto.volume, 5.0);
+        assert_eq!((dto.current_time, dto.duration), (0.0, 0.0));
+
+        s.apply_stage(&playing);
+        assert!(!s.stage_failed && s.has_media);
+        assert_eq!(s.playback_state, "playing");
+
+        let mut next = InAppSession::next_track("next", "next", Some(&s));
+        next.video_id = Some("another".into());
+        next.apply_stage(&failure);
+        assert!(InAppMediaDto::from_session(&next).loading);
     }
 
     #[test]

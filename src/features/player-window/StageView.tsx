@@ -38,7 +38,7 @@ type YtPlayer = {
   getDuration(): number;
   getCurrentTime(): number;
   getPlayerState(): number;
-  getVideoData?: () => { title?: string; author?: string };
+  getVideoData?: () => { video_id?: string; title?: string; author?: string };
   loadVideoById(videoId: string): void;
   destroy(): void;
 };
@@ -74,15 +74,17 @@ export function StageView() {
   // ── what should be on stage ───────────────────────────────────────────────
   useEffect(() => {
     let alive = true;
+    let receivedStage = false;
     const unlisten: Promise<UnlistenFn> = listen<StageDto>("inapp://stage", (e) => {
       if (alive && e.payload) {
+        receivedStage = true;
         setFailed(null);
         setStage(e.payload);
       }
     });
     invoke<StageDto>("inapp_stage_get")
       .then((s) => {
-        if (alive && s) setStage(s);
+        if (alive && !receivedStage && s) setStage(s);
       })
       .catch(() => {});
     return () => {
@@ -92,6 +94,7 @@ export function StageView() {
   }, []);
 
   // ── the player ────────────────────────────────────────────────────────────
+  // Depend on the whole request so retry and repeat-one reload the same ID.
   useEffect(() => {
     const videoId = stage.kind === "youtube" ? stage.videoId : undefined;
     if (!videoId || !hostRef.current) return;
@@ -147,11 +150,19 @@ export function StageView() {
     return () => {
       cancelled = true;
     };
-  }, [stage.kind, stage.videoId, stage.volume]);
+  }, [stage]);
 
   // ── report upstream ───────────────────────────────────────────────────────
   useEffect(() => {
-    if (stage.kind !== "youtube") return;
+    if (stage.kind !== "youtube" || !stage.videoId) return;
+    if (failed) {
+      // YouTube keeps returning the last position and an unstarted state on
+      // error. Stop polling until the user retries or selects another track.
+      void invoke("inapp_stage_report", {
+        report: { videoId: stage.videoId, failed: true },
+      }).catch(() => {});
+      return;
+    }
     const timer = window.setInterval(() => {
       const p = playerRef.current;
       if (!p?.getPlayerState) return;
@@ -159,13 +170,13 @@ export function StageView() {
       try {
         const state = p.getPlayerState();
         const data = p.getVideoData?.();
+        if (data?.video_id && data.video_id !== stage.videoId) return;
         report = {
+          videoId: stage.videoId,
           playbackState: state === 1 ? "playing" : state === -1 ? "none" : "paused",
           title: data?.title ?? "",
           artist: data?.author ?? "",
-          artworkUrl: stage.videoId
-            ? `https://i.ytimg.com/vi/${stage.videoId}/mqdefault.jpg`
-            : "",
+          artworkUrl: `https://i.ytimg.com/vi/${stage.videoId}/mqdefault.jpg`,
           duration: p.getDuration() || 0,
           currentTime: p.getCurrentTime() || 0,
           volume: p.isMuted() ? 0 : p.getVolume(),
@@ -178,7 +189,7 @@ export function StageView() {
       void invoke("inapp_stage_report", { report }).catch(() => {});
     }, REPORT_MS);
     return () => window.clearInterval(timer);
-  }, [stage.kind, stage.videoId]);
+  }, [stage.kind, stage.videoId, failed]);
 
   // ── commands from PilPod ──────────────────────────────────────────────────
   useEffect(() => {
@@ -190,7 +201,10 @@ export function StageView() {
       try {
         switch (action) {
           case "playPause":
-            if (p.getPlayerState() === 1) p.pauseVideo();
+            if (failed) {
+              setFailed(null);
+              setStage((current) => ({ ...current, volume: wantedVolume.current }));
+            } else if (p.getPlayerState() === 1) p.pauseVideo();
             else p.playVideo();
             break;
           case "seek":
@@ -219,7 +233,7 @@ export function StageView() {
       alive = false;
       void unlisten.then((fn) => fn());
     };
-  }, []);
+  }, [failed]);
 
   /** Click on the video = play/pause. Same logic as the `playPause` command. */
   const togglePlayPause = () => {
@@ -239,7 +253,15 @@ export function StageView() {
       {/* Swallows every click so nothing reaches YouTube — a click on the video
           only toggles play/pause, exactly like PilPod's own play button. */}
       <div className="pilpod-stage__shield" onClick={togglePlayPause} />
-      {failed ? <div className="pilpod-stage__error">{failed}</div> : null}
+      {failed ? (
+        <div className="pilpod-stage__error" role="alert">
+          <span>
+            {failed}
+            <br />
+            Press Play to retry or choose another track.
+          </span>
+        </div>
+      ) : null}
       {stage.kind === "idle" && !failed ? (
         <div className="pilpod-stage__idle">
           <span className="pilpod-stage__spinner" />

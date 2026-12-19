@@ -32,6 +32,8 @@ pub struct InAppSession {
     pub in_pip: bool,
     /// False until the agent has found a media element on the page.
     pub has_media: bool,
+    /// The local player stopped with an error instead of waiting for media.
+    pub stage_failed: bool,
     /// Volume/mute carried across a track change. A freshly loaded page starts
     /// at the media element's default, so the user's choice is re-applied once
     /// the next track reports media. `None` ⇒ nothing to restore.
@@ -65,6 +67,7 @@ impl Default for InAppSession {
             can_pip: false,
             in_pip: false,
             has_media: false,
+            stage_failed: false,
             pending_audio: None,
             original_url: String::new(),
             fell_back: false,
@@ -112,6 +115,20 @@ impl InAppSession {
     /// Fold in a report from PilPod's own stage page. Fields the stage does not
     /// know about (PiP, album) are left as they are.
     pub fn apply_stage(&mut self, r: &super::dto::StageReport) {
+        // A final IPC message can arrive after the user has switched tracks.
+        if self.video_id.as_deref() != Some(r.video_id.as_str()) {
+            return;
+        }
+        self.stage_failed = r.failed;
+        if r.failed {
+            // Keep the title and the user's audio settings for a retry.
+            self.playback_state = "none".into();
+            self.has_media = false;
+            self.can_seek = false;
+            self.duration = 0.0;
+            self.current_time = 0.0;
+            return;
+        }
         self.playback_state = match r.playback_state.as_str() {
             "playing" => "playing".into(),
             "paused" => "paused".into(),

@@ -5,12 +5,6 @@
 //! per-site quirks live in `agent/adapters.js`. Adding a site is a table edit
 //! in the JS, never a Rust change.
 
-/// Mobile UA. Not cosmetic: mobile pages ship a fraction of the DOM and JS of
-/// their desktop counterparts, which is the biggest RAM lever available to an
-/// embedded webview.
-pub const MOBILE_UA: &str = "Mozilla/5.0 (Linux; Android 13; Pixel 7) \
-AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
-
 /// WebView2 browser arguments — **must be identical for every window in the
 /// process**.
 ///

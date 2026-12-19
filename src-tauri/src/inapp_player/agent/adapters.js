@@ -8,8 +8,6 @@
  *   click    : selectors clicked when present (consent, skip-ad)
  *   ready(el): optional hook run once per navigation, after the media element
  *              is found
- *   ua       : optional user-agent override (unused for now; the window UA is
- *              set at creation time)
  */
 window.__PILPOD_ADAPTERS = (function () {
   var TABLE = {

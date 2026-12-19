@@ -37,7 +37,7 @@ pub const STAGE_LABEL: &str = "player-stage";
 /// PilPod's own playlist UI.
 pub const UI_LABEL: &str = "player-ui";
 
-/// Phone-shaped: the stage is served the site's mobile layout.
+/// Portrait layout with the playlist below the video.
 const PHONE_W: f64 = 400.0;
 const PHONE_H: f64 = 760.0;
 const MIN_W: f64 = 320.0;
@@ -248,10 +248,12 @@ fn create(app: &AppHandle, target: &StageTarget) -> Result<(), String> {
     let init = super::agent::script();
     let nav_app = app.clone();
 
+    // Keep WebView2's native user agent for the lifetime of this shared stage.
+    // Advertising Android Chrome makes YouTube embeds fail with error 5 about
+    // 44 seconds into playback, even when the first track is a different site.
     #[allow(unused_mut)]
     let mut stage = WebviewBuilder::new(STAGE_LABEL, stage_url)
         .initialization_script(init)
-        .user_agent(super::agent::MOBILE_UA)
         .on_navigation(move |url| super::bridge::intercept(&nav_app, url));
 
     // MUST match every other webview in the process — see `agent::BROWSER_ARGS`.
