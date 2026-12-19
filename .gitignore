@@ -30,3 +30,5 @@ dist-ssr
 # Dev Lab profile simulator state
 scripts/.dev-sim-profiles.json
 
+
+_to_delete/
