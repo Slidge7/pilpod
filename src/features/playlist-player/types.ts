@@ -74,7 +74,11 @@ export function playerErrorMessage(code: string): string {
       return "Playlist not found.";
     case "no_browser_picked":
       return "Pick where to play this playlist.";
-    case "in-app player is not running":
+    case "player_opening":
+      return "The player is still opening. Try again in a moment.";
+    case "player_not_open":
+      return "The browser did not open the player tab. Start the playlist again.";
+    case "in_app_not_running":
       return "The in-app player window is closed.";
     case "open_timeout":
       return "The browser did not open the player tab in time.";

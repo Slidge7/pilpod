@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { BrowserTab, DetectedBrowser } from "../../../types/media";
-import { captureBookmark, findCollectionByName } from "../../vault";
+import { findCollectionByName } from "../../vault";
 import { IconBookmark, Spinner } from "../../../shared/ui/icons";
 import { useVaultData } from "../data/SkyData";
 import { useNavigation } from "../navigation/Navigation";
@@ -39,13 +39,8 @@ export function SaveWindowButton({
       setState("failed");
       return;
     }
-    const provenance = {
-      osBrowserId: browser.osBrowserId,
-      displayName: browser.displayName,
-      profileLabel: browser.profileLabel ?? null,
-    };
     const results = await Promise.all(
-      savable.map((tab) => vault.saveToCollection(captureBookmark(tab, provenance), id)),
+      savable.map((tab) => vault.saveTab(tab, browser, id)),
     );
     setState({ count: results.filter((r) => "id" in r).length, collectionId: id, name });
   };

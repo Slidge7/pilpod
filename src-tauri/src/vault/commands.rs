@@ -2,12 +2,15 @@
 //! single `VaultState` mutation, then emit `vault://update` (diff-before-emit)
 //! and let the debounced thread persist.
 //!
-//! Capture payloads come *from the frontend*, which already holds `BrowserTab`
-//! + `DetectedBrowser` from `browsers://update`. The backend never looks tabs
+//! Tabs to save are handed in by the caller, which already holds `BrowserTab`
+//! + `DetectedBrowser` from `browsers://update`. The vault never looks tabs
 //! up itself — that decoupling is the whole point of the isolation contract.
 
 use tauri::State;
 
+use crate::browser_dto::BrowserTab;
+
+use super::capture::{self, TabSource};
 use super::dto::{Bookmark, BookmarkCollection, MediaItem, Playlist, VaultData};
 use super::state::{BookmarkPatch, VaultStateHandle};
 use super::{emit_update, now_ms, url};
@@ -117,7 +120,7 @@ pub struct AddBookmarkArgs {
 
 /// Validate + normalize an [`AddBookmarkArgs`] payload into a candidate
 /// [`Bookmark`]. Shared by `vault_add_bookmark` and
-/// `vault_save_bookmark_to_collection` so both entry points apply exactly the
+/// `vault_save_tab` so both entry points apply exactly the
 /// same sanitisation — there is only one definition of "a clean bookmark".
 fn build_bookmark(args: AddBookmarkArgs) -> Result<Bookmark, String> {
     let url = validate_url(&args.url)?;
@@ -160,13 +163,14 @@ pub fn vault_add_bookmark(
 /// returns `already_saved` — re-saving an existing URL is the normal path, and
 /// the caller gets the existing bookmark's id back.
 #[tauri::command]
-pub fn vault_save_bookmark_to_collection(
+pub fn vault_save_tab(
     app: tauri::AppHandle,
     state: State<'_, VaultStateHandle>,
-    args: AddBookmarkArgs,
+    tab: BrowserTab,
+    source: TabSource,
     collection_id: Option<String>,
 ) -> Result<String, String> {
-    let candidate = build_bookmark(args)?;
+    let candidate = build_bookmark(capture::bookmark_from_tab(&tab, source))?;
     let cid = collection_id.map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     let saved = state.save_bookmark_to_collection(candidate, cid.as_deref())?;
     emit_update(&app, &state);
@@ -423,6 +427,18 @@ pub struct AddMediaArgs {
 
 fn opt_trim(v: Option<String>) -> Option<String> {
     v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Add the media playing in `tab` to a playlist.
+#[tauri::command]
+pub fn vault_add_tab_to_playlist(
+    app: tauri::AppHandle,
+    state: State<'_, VaultStateHandle>,
+    playlist_id: String,
+    tab: BrowserTab,
+    source: TabSource,
+) -> Result<String, String> {
+    vault_add_media_to_playlist(app, state, playlist_id, capture::media_from_tab(&tab, source))
 }
 
 #[tauri::command]

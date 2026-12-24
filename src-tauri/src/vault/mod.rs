@@ -19,6 +19,7 @@
 //! (diff-before-emit). Rust is the source of truth; the frontend hydrates via
 //! `vault_get_state` then trusts events.
 
+pub mod capture;
 pub mod commands;
 pub mod dto;
 #[cfg(windows)]

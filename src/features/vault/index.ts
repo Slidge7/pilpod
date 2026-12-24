@@ -18,5 +18,4 @@ export {
 export { exportVault, importVault } from "./lib/backup";
 export { useSaveTargets, type SaveTargets } from "./hooks/useSaveTargets";
 export { useAnchoredMenu } from "./hooks/useAnchoredMenu";
-export { captureBookmark, captureMedia, type CaptureBrowser } from "./lib/capture";
 export { findCollectionByName } from "./lib/vaultIndex";

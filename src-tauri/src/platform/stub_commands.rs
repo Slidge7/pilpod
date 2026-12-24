@@ -16,6 +16,11 @@ pub fn browser_media_control(
     Err("PilPod requires Windows".into())
 }
 
+#[tauri::command]
+pub fn browser_media_control_all(_action: String) -> Result<(), String> {
+    Err("PilPod requires Windows".into())
+}
+
 // NOTE: the floating widget has no stub here. `crate::widget` is
 // platform-neutral (Tauri window APIs + integer geometry), so the real
 // commands are registered on every platform.
@@ -159,6 +164,7 @@ pub fn player_get_state() -> serde_json::Value {
 #[tauri::command]
 pub fn player_start(
     _playlist_id: String,
+    _start_item_id: Option<String>,
     _target: Option<String>,
     _browser_id: Option<String>,
     _shuffle: Option<bool>,

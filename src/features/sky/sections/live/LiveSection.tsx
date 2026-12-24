@@ -46,7 +46,7 @@ export default function LiveSection() {
               <button
                 type="button"
                 className="sky-btn"
-                disabled={stats.playing === 0}
+                disabled={!live.canPauseAll}
                 onClick={() => void live.pauseAll()}
                 title="Pause everything that is playing, in every browser"
               >
@@ -56,7 +56,7 @@ export default function LiveSection() {
               <button
                 type="button"
                 className="sky-btn"
-                disabled={stats.media === 0 && stats.audible === 0}
+                disabled={!live.canMuteAll}
                 onClick={() => void live.muteAll()}
                 title="Mute every media tab"
               >
@@ -66,7 +66,7 @@ export default function LiveSection() {
               <button
                 type="button"
                 className="sky-btn"
-                disabled={stats.media === 0}
+                disabled={!live.canResetVolumes}
                 onClick={() => void live.resetAllVolumes()}
                 title="Set every media tab back to 100% volume"
               >

@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { historyApi } from "../../../history";
-import { captureBookmark } from "../../../vault";
 import { isSavableUrl } from "../../tabs/lib/controls";
 import { tabHasMediaControls, isTabPlaying } from "../../../media-dashboard";
 import { errorText, syncBrowsers } from "../../data/commands";
@@ -66,7 +65,7 @@ export function useHitActions(): HitActions {
   const { navigate } = useNavigation();
 
   const { focusTab, toggleTab, pauseAll, muteAll, resetAllVolumes, setError } = controls;
-  const { openEntry, isSaved, bookmarkFor, saveToCollection, removeBookmark } = vault;
+  const { openEntry, isSaved, bookmarkFor, saveTab, removeBookmark } = vault;
   const { start } = player;
 
   return useMemo<HitActions>(() => {
@@ -159,14 +158,7 @@ export function useHitActions(): HitActions {
                 void removeBookmark(existing.id);
                 return;
               }
-              const b = browsers.find((x) => x.id === t.browserId);
-              void saveToCollection(
-                captureBookmark(
-                  t.tab,
-                  b ? { osBrowserId: b.osBrowserId, displayName: b.displayName, profileLabel: b.profileLabel ?? null } : undefined,
-                ),
-                null,
-              );
+              void saveTab(t.tab, browsers.find((x) => x.id === t.browserId), null);
             },
           });
         }
@@ -202,7 +194,7 @@ export function useHitActions(): HitActions {
     openEntry,
     isSaved,
     bookmarkFor,
-    saveToCollection,
+    saveTab,
     removeBookmark,
     browsers,
     start,

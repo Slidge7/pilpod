@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useMemo, useState } from "react";
 import { collectActiveMediaTabs } from "../../../media-dashboard";
+import { useInAppPlaying } from "../../../playlist-player/hooks/useInAppPlayerTab";
 import { useLiveBrowsers, usePlayer, useVaultData } from "../../data/SkyData";
 import { useSectionIntent } from "../../navigation/Navigation";
 import { buildRailEntries, buildSections, isNarrowingQuery } from "./lib/overview";
@@ -17,6 +18,9 @@ export function useLiveOverview() {
   const { browsers, browserAudio, stats, controls } = useLiveBrowsers();
   const { player } = usePlayer();
   const { isSaved } = useVaultData();
+  // PilPod's own player is not a browser tab, but the "every tab" buttons reach it.
+  const inAppActive = player.active && player.target === "inApp";
+  const inAppPlaying = useInAppPlaying(inAppActive);
 
   const [query, setQuery] = useState<OverviewQuery>(DEFAULT_QUERY);
   // Hundreds of cards re-filter on every keystroke; deferring keeps the input
@@ -90,6 +94,9 @@ export function useLiveOverview() {
     pendingKeys: controls.pendingKeys,
     isSaved,
     setMixerVolume: controls.setMixerVolume,
+    canPauseAll: stats.playing > 0 || inAppPlaying,
+    canMuteAll: stats.media > 0 || stats.audible > 0 || inAppActive,
+    canResetVolumes: stats.media > 0 || inAppActive,
     pauseAll: controls.pauseAll,
     muteAll: controls.muteAll,
     resetAllVolumes: controls.resetAllVolumes,

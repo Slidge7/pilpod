@@ -33,18 +33,17 @@ export function usePlaylistActions() {
   // A browser that disconnects while picked falls back to PilPod's player.
   const target = options.some((o) => o.value === picked) ? picked : IN_APP;
 
-  const { start, playItem } = player;
+  const { start } = player;
   const play = useCallback(
     async (playlistId: string, opts: { shuffle?: boolean; fromItemId?: string } = {}) => {
       setStarting(playlistId);
       try {
-        const ok = await start(playlistId, toStart(target), { shuffle: opts.shuffle ?? false });
-        if (ok && opts.fromItemId) await playItem(opts.fromItemId);
+        await start(playlistId, toStart(target), { shuffle: false, ...opts });
       } finally {
         setStarting(null);
       }
     },
-    [start, playItem, target],
+    [start, target],
   );
 
   return { options, target, setTarget: setPicked, play, starting, player };

@@ -34,6 +34,11 @@ mod space_webview;
 #[allow(dead_code)]
 mod extension_setup;
 
+// Everything a user can do, as plain functions. The UI's commands and the MCP
+// tools both call these, so neither can drift from the other.
+#[cfg(windows)]
+mod actions;
+
 mod browser_dto;
 // Browser profile identity: names, avatars, which companion lives in which
 // profile. Parsing is platform-neutral; only the folder lookup is Windows.

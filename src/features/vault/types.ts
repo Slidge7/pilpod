@@ -97,6 +97,12 @@ export interface AddBookmarkArgs {
   collectionIds?: string[];
 }
 
+/** Which browser profile a tab was saved from. */
+export interface CaptureBrowser {
+  osBrowserId?: string;
+  profileLabel?: string | null;
+}
+
 /** Argument payload for `vault_add_media_to_playlist` (Phase 3). */
 export interface AddMediaArgs {
   url: string;

@@ -14,6 +14,8 @@ export interface StartOptions {
   shuffle?: boolean;
   repeat?: RepeatMode;
   autoPlay?: boolean;
+  /** Item to play first; omitted, the playlist starts at the beginning. */
+  fromItemId?: string;
 }
 
 /**
@@ -79,6 +81,7 @@ export function usePlaylistPlayer(pollMs?: number) {
     (playlistId: string, where: StartTarget, opts?: StartOptions) =>
       run("player_start", {
         playlistId,
+        startItemId: opts?.fromItemId ?? null,
         target: where.target,
         browserId: where.target === "browser" ? where.browserId : null,
         shuffle: opts?.shuffle ?? null,

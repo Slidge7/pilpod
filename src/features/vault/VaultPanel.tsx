@@ -9,7 +9,6 @@ import { PlaylistDetail } from "./components/PlaylistDetail";
 import { AddToPlaylistMenu } from "./components/AddToPlaylistMenu";
 import { SaveTabMenuButton } from "./components/SaveTabMenuButton";
 import { EmptyState } from "./components/EmptyState";
-import { captureMedia } from "./lib/capture";
 import {
   collectActiveMediaTabs,
   faviconFromUrl,
@@ -188,15 +187,7 @@ export function VaultPanel({
           <PlayingTabsAdder
             playing={playingTabs}
             onAdd={(browserId, tab) => {
-              const browser = browserById.get(browserId);
-              void api.addMediaToPlaylist(
-                openPlaylist.id,
-                captureMedia(tab, {
-                  osBrowserId: browser?.osBrowserId,
-                  profileLabel: browser?.profileLabel,
-                  displayName: browser?.displayName,
-                }),
-              );
+              void api.addTabToPlaylist(openPlaylist.id, tab, browserById.get(browserId));
             }}
           />
         </>
@@ -207,28 +198,12 @@ export function VaultPanel({
             playlists={vault.playlists}
             containingIdsFor={api.playlistIdsFor}
             onAdd={async (browserId, tab, playlistId) => {
-              const browser = browserById.get(browserId);
-              await api.addMediaToPlaylist(
-                playlistId,
-                captureMedia(tab, {
-                  osBrowserId: browser?.osBrowserId,
-                  profileLabel: browser?.profileLabel,
-                  displayName: browser?.displayName,
-                }),
-              );
+              await api.addTabToPlaylist(playlistId, tab, browserById.get(browserId));
             }}
             onCreateAndAdd={async (browserId, tab, name) => {
               const id = await api.createPlaylist(name);
               if (!id) return;
-              const browser = browserById.get(browserId);
-              await api.addMediaToPlaylist(
-                id,
-                captureMedia(tab, {
-                  osBrowserId: browser?.osBrowserId,
-                  profileLabel: browser?.profileLabel,
-                  displayName: browser?.displayName,
-                }),
-              );
+              await api.addTabToPlaylist(id, tab, browserById.get(browserId));
             }}
           />
           <PlaylistList
@@ -386,7 +361,6 @@ function OpenTabsSaver({
                     browser={{
                       osBrowserId: e.browser.osBrowserId,
                       profileLabel: e.browser.profileLabel,
-                      displayName: e.browser.displayName,
                     }}
                   />
                 </div>

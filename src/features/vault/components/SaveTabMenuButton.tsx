@@ -2,7 +2,7 @@ import { createPortal } from "react-dom";
 import type { BrowserTab } from "../../../types/media";
 import type { VaultApi } from "../hooks/useVault";
 import { useAnchoredMenu } from "../hooks/useAnchoredMenu";
-import type { CaptureBrowser } from "../lib/capture";
+import type { CaptureBrowser } from "../types";
 import { useSaveTargets } from "../hooks/useSaveTargets";
 import {
   SaveTargetMenu,

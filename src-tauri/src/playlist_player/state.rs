@@ -237,6 +237,20 @@ impl PlayerSession {
         self.order.iter().position(|&i| i == track_idx)
     }
 
+    /// Before playback starts: make `item_id` the first track played. False when
+    /// it is not in this session. Shuffled, it moves to the front so that every
+    /// other track still follows.
+    pub fn start_at(&mut self, item_id: &str) -> bool {
+        let Some(pos) = self.pos_of_item(item_id) else { return false };
+        if self.shuffle {
+            self.order[..=pos].rotate_right(1);
+            self.pos = 0;
+        } else {
+            self.pos = pos;
+        }
+        true
+    }
+
     /// Toggle shuffle, rebuilding the play order. Turning shuffle ON keeps the
     /// current track first (playback is uninterrupted); turning it OFF returns
     /// to playlist order with `pos` pointing at the same track.
@@ -310,6 +324,27 @@ mod tests {
         assert_eq!(PlaybackTarget::InApp.browser_id(), None);
         assert_eq!(PlaybackTarget::InApp.as_str(), "inApp");
         assert!(PlaybackTarget::InApp.is_in_app());
+    }
+
+    #[test]
+    fn starting_at_a_track_keeps_playlist_order() {
+        let mut s = session(4, RepeatMode::Off, false);
+        assert!(s.start_at("m_2"));
+        assert_eq!(s.current_track().unwrap().item_id, "m_2");
+        assert_eq!(s.next_step(), Step::To(3));
+        assert_eq!(s.prev_step(), Step::To(1));
+        assert!(!s.start_at("m_9"));
+        assert_eq!(s.pos, 2, "an unknown track changes nothing");
+    }
+
+    #[test]
+    fn starting_at_a_track_when_shuffled_still_plays_the_rest() {
+        let mut s = session(5, RepeatMode::Off, true);
+        assert!(s.start_at("m_3"));
+        assert_eq!((s.pos, s.current_track().unwrap().item_id.as_str()), (0, "m_3"));
+        let mut order = s.order.clone();
+        order.sort_unstable();
+        assert_eq!(order, [0, 1, 2, 3, 4]);
     }
 
     #[test]

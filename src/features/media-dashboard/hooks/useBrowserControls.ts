@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import type { BrowserTab, DetectedBrowser, WakeAndSyncBrowserResult } from "../../../types/media";
+import { playerErrorMessage } from "../../playlist-player/types";
 import { tabRowKey } from "../lib/browserMedia";
 
 /**
@@ -107,7 +108,7 @@ export function useBrowserControls(
           ...extra,
         });
       } catch (e) {
-        setError(String(e));
+        setError(playerErrorMessage(String(e)));
       }
     },
     [],
@@ -209,55 +210,19 @@ export function useBrowserControls(
     [control],
   );
 
-  /**
-   * Apply one action across every matching tab.
-   *
-   * Issued concurrently: these are independent IPC round-trips, and the old
-   * sequential `await` in a nested loop made "mute everything" take
-   * tab-count × round-trip before the last tab went quiet.
-   */
-  const forEachTab = useCallback(
-    async (
-      match: (tab: BrowserTab) => boolean,
-      action: string,
-      extra?: Record<string, unknown>,
-    ) => {
-      setError(null);
-      const calls: Promise<unknown>[] = [];
-      for (const browser of browsersRef.current) {
-        for (const tab of browser.tabs) {
-          if (!match(tab)) continue;
-          calls.push(
-            invoke("browser_media_control", {
-              browserId: browser.id,
-              tabId: tab.tabId,
-              action,
-              ...extra,
-            }).catch(() => {
-              /* best effort — one stubborn tab must not abort the sweep */
-            }),
-          );
-        }
-      }
-      await Promise.all(calls);
-    },
-    [],
-  );
+  /** One action on everything at once, PilPod's own player included. */
+  const controlAll = useCallback(async (action: "pause" | "mute" | "resetVolume") => {
+    setError(null);
+    try {
+      await invoke("browser_media_control_all", { action });
+    } catch (e) {
+      setError(playerErrorMessage(String(e)));
+    }
+  }, []);
 
-  const pauseAll = useCallback(
-    () => forEachTab((t) => t.media?.playbackState === "playing", "playPause"),
-    [forEachTab],
-  );
-
-  const muteAll = useCallback(
-    () => forEachTab((t) => Boolean(t.media), "muteTab", { value: 1 }),
-    [forEachTab],
-  );
-
-  const resetAllVolumes = useCallback(
-    () => forEachTab((t) => Boolean(t.media), "setTabVolume", { value: 100 }),
-    [forEachTab],
-  );
+  const pauseAll = useCallback(() => controlAll("pause"), [controlAll]);
+  const muteAll = useCallback(() => controlAll("mute"), [controlAll]);
+  const resetAllVolumes = useCallback(() => controlAll("resetVolume"), [controlAll]);
 
   const setMixerVolume = useCallback(
     async (instanceId: string, volume: number) => {

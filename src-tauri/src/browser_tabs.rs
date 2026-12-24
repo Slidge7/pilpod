@@ -65,6 +65,8 @@ pub struct BrowserMediaCommand {
     pub enqueued_at: Instant,
 }
 
+/// Send a command over the browser's live socket, or leave it in the queue the
+/// companion drains on its next sync. Returns `true` when it was sent.
 pub fn enqueue_browser_command(
     queue: &BrowserCommandsQueue,
     ws_connections: Option<&WsConnectionMap>,
@@ -72,7 +74,7 @@ pub fn enqueue_browser_command(
     tab_id: i32,
     action: &str,
     value: Option<f64>,
-) {
+) -> bool {
     let cmd = BrowserMediaCommand {
         tab_id,
         action: action.to_string(),
@@ -82,7 +84,7 @@ pub fn enqueue_browser_command(
 
     if let Some(ws) = ws_connections {
         if push_ws_command(ws, browser_id, &cmd) {
-            return;
+            return true;
         }
     }
 
@@ -91,6 +93,7 @@ pub fn enqueue_browser_command(
             .or_default()
             .insert(tab_id, cmd);
     }
+    false
 }
 
 fn hash_str(h: &mut DefaultHasher, s: &str) {

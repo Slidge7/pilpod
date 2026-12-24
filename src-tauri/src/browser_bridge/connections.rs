@@ -22,6 +22,7 @@
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use tokio::sync::mpsc;
@@ -83,12 +84,18 @@ impl Connection {
 #[derive(Debug, Default)]
 pub struct SessionManager {
     sessions: Mutex<HashMap<String, Connection>>,
+    /// When each profile without a live session lost it. Tells a browser that is
+    /// reconnecting from one that is gone.
+    dropped_at: Mutex<HashMap<String, Instant>>,
 }
 
 impl SessionManager {
     fn register(&self, browser_id: &str, out: WsOutbound, nav: bool) {
         if let Ok(mut sessions) = self.sessions.lock() {
             sessions.insert(browser_id.to_string(), Connection { out, nav });
+        }
+        if let Ok(mut dropped) = self.dropped_at.lock() {
+            dropped.remove(browser_id);
         }
     }
 
@@ -103,9 +110,37 @@ impl SessionManager {
     }
 
     fn unregister(&self, browser_id: &str) {
-        if let Ok(mut sessions) = self.sessions.lock() {
-            sessions.remove(browser_id);
+        self.remove(browser_id);
+    }
+
+    /// Drop the session, noting the time. Returns `true` when one existed.
+    fn remove(&self, browser_id: &str) -> bool {
+        let existed = self
+            .sessions
+            .lock()
+            .ok()
+            .is_some_and(|mut sessions| sessions.remove(browser_id).is_some());
+        if existed {
+            if let Ok(mut dropped) = self.dropped_at.lock() {
+                dropped.insert(browser_id.to_string(), Instant::now());
+            }
         }
+        existed
+    }
+
+    fn is_connected(&self, browser_id: &str) -> bool {
+        self.sessions
+            .lock()
+            .ok()
+            .is_some_and(|sessions| sessions.contains_key(browser_id))
+    }
+
+    fn dropped_within(&self, browser_id: &str, window: Duration) -> bool {
+        self.dropped_at
+            .lock()
+            .ok()
+            .and_then(|dropped| dropped.get(browser_id).map(Instant::elapsed))
+            .is_some_and(|gone_for| gone_for < window)
     }
 
     /// Send one already-serialized frame to a specific profile. Returns false
@@ -143,11 +178,7 @@ impl SessionManager {
     /// teardown (reconnecting flag, slot staleness, UI emit) runs in `ws.rs`.
     /// Returns `true` when a session existed.
     fn kill(&self, browser_id: &str) -> bool {
-        self.sessions
-            .lock()
-            .ok()
-            .map(|mut sessions| sessions.remove(browser_id).is_some())
-            .unwrap_or(false)
+        self.remove(browser_id)
     }
 }
 
@@ -207,6 +238,23 @@ pub fn push_ws_command(
     }
     .to_frame();
     map.send_to(browser_id, &frame)
+}
+
+/// True when `browser_id` has a live session right now.
+pub fn ws_is_connected(map: &WsConnectionMap, browser_id: &str) -> bool {
+    map.is_connected(browser_id)
+}
+
+/// True when `browser_id` lost its session less than `window` ago and has not
+/// reconnected yet.
+pub fn ws_dropped_within(map: &WsConnectionMap, browser_id: &str, window: Duration) -> bool {
+    map.dropped_within(browser_id, window)
+}
+
+/// True when the protocol can encode this action name.
+#[cfg(test)]
+pub fn is_protocol_action(action: &str) -> bool {
+    action_from_str(action).is_some()
 }
 
 /// Profile UUIDs with a live WebSocket connection.

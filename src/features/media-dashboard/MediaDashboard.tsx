@@ -177,7 +177,7 @@ export function MediaDashboard() {
     (
       tab: BrowserTab,
       browserId: string,
-      browserDisplayName: string,
+      _browserDisplayName: string,
       isMediaTab: boolean,
     ): TabAccessories => {
       const b = browserById.get(browserId);
@@ -189,7 +189,6 @@ export function MediaDashboard() {
           browser={{
             osBrowserId: b?.osBrowserId ?? browserId,
             profileLabel: b?.profileLabel ?? null,
-            displayName: b?.displayName ?? browserDisplayName,
           }}
         />
       );

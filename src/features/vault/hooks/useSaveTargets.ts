@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import type { BrowserTab } from "../../../types/media";
 import type { VaultApi } from "./useVault";
-import { captureBookmark, captureMedia, type CaptureBrowser } from "../lib/capture";
+import type { CaptureBrowser } from "../types";
 import { findCollectionByName } from "../lib/vaultIndex";
 
 /**
@@ -27,13 +27,13 @@ export function useSaveTargets(api: VaultApi, tab: BrowserTab, browser?: Capture
 
   const toggleDefault = useCallback(() => {
     if (bookmark) void api.removeBookmark(bookmark.id);
-    else void api.saveToCollection(captureBookmark(tab, browser), null);
+    else void api.saveTab(tab, browser, null);
   }, [api, bookmark, tab, browser]);
 
   const pickCollection = useCallback(
     (collectionId: string) => {
       if (bookmark) void api.toggleBookmarkCollection(bookmark.id, collectionId);
-      else void api.saveToCollection(captureBookmark(tab, browser), collectionId);
+      else void api.saveTab(tab, browser, collectionId);
     },
     [api, bookmark, tab, browser],
   );
@@ -43,7 +43,7 @@ export function useSaveTargets(api: VaultApi, tab: BrowserTab, browser?: Capture
       const existing = findCollectionByName(api.vault.collections, name);
       const id = existing?.id ?? (await api.createCollection(name));
       if (!id) return;
-      await api.saveToCollection(captureBookmark(tab, browser), id);
+      await api.saveTab(tab, browser, id);
     },
     [api, tab, browser],
   );
@@ -55,7 +55,7 @@ export function useSaveTargets(api: VaultApi, tab: BrowserTab, browser?: Capture
         void api.removeFromPlaylist(playlistId, itemId);
         return;
       }
-      void api.addMediaToPlaylist(playlistId, captureMedia(tab, browser));
+      void api.addTabToPlaylist(playlistId, tab, browser);
     },
     [api, url, tab, browser],
   );
@@ -64,7 +64,7 @@ export function useSaveTargets(api: VaultApi, tab: BrowserTab, browser?: Capture
     async (name: string) => {
       const id = await api.createPlaylist(name);
       if (!id) return;
-      await api.addMediaToPlaylist(id, captureMedia(tab, browser));
+      await api.addTabToPlaylist(id, tab, browser);
     },
     [api, tab, browser],
   );

@@ -2,7 +2,7 @@
 //!
 //! Rust owns the playback session (current track, order, repeat/shuffle/
 //! auto-play); the frontend renders `player://update` and calls the
-//! `player_*` commands. The session is driven over protocol v2's `open`/`nav`
+//! `player_*` commands, thin wrappers over `ops`. The session is driven over protocol v2's `open`/`nav`
 //! frames (see `PROTOCOL.md` §1/§2 and `docs/PLAYLIST_PLAYER_COMPANION_SPEC.md`).
 //!
 //! INTEGRATION SEAMS (kept deliberately small):
@@ -19,6 +19,7 @@
 
 pub mod commands;
 pub mod dto;
+pub mod ops;
 pub mod state;
 pub mod track_url;
 
@@ -73,6 +74,9 @@ const OPEN_TIMEOUT_MS: u64 = 15_000;
 
 pub struct PlayerState {
     session: Mutex<Option<PlayerSession>>,
+    /// `open` frame id of a session stopped before its tab existed: that tab is
+    /// closed as soon as the browser reports it.
+    close_when_opened: Mutex<Option<String>>,
     /// Monotonic id source for `open`/`nav` frame ids.
     seq: AtomicU64,
 }
@@ -83,6 +87,7 @@ impl PlayerState {
     fn new() -> Self {
         Self {
             session: Mutex::new(None),
+            close_when_opened: Mutex::new(None),
             seq: AtomicU64::new(1),
         }
     }
@@ -209,6 +214,16 @@ pub fn on_opened(
     error: Option<String>,
 ) {
     let Some(handle) = app.try_state::<PlayerHandle>() else { return };
+    let abandoned = handle
+        .close_when_opened
+        .lock()
+        .is_ok_and(|mut id| id.take_if(|id| id == open_id).is_some());
+    if abandoned {
+        if let Some(tab_id) = tab_id {
+            ops::close_player_tab(app, browser_id, tab_id);
+        }
+        return;
+    }
     let dto = {
         let Ok(mut guard) = handle.session.lock() else { return };
         let Some(session) = guard.as_mut() else { return };

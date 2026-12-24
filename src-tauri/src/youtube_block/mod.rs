@@ -444,6 +444,35 @@ fn subject_of<'a>(tab: &'a BrowserTab, video_id: &'a str) -> Subject<'a> {
     )
 }
 
+/// What can be blocked from one tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)] // First caller: the MCP `block` tool.
+pub struct BlockTarget {
+    pub video_id: String,
+    /// The video's title (media title, else the tab title).
+    pub title: String,
+    /// Id and name; only when the companion reported the channel of this video.
+    pub channel: Option<(String, String)>,
+}
+
+/// `None` when the tab is not a YouTube video. The UI needs the same answer
+/// while rendering, so it has its own copy in `youtube-block/lib/blockTarget.ts`;
+/// both are tested on the same cases.
+#[allow(dead_code)] // See [`BlockTarget`].
+pub fn block_target_of(tab: &BrowserTab) -> Option<BlockTarget> {
+    let video_id = logic::video_id(&tab.url)?;
+    let first_filled = |texts: [&str; 2]| {
+        texts.into_iter().map(str::trim).find(|t| !t.is_empty()).unwrap_or_default().to_string()
+    };
+    let media_title = tab.media.as_ref().map_or("", |m| m.title.as_str());
+    let channel = tab
+        .media
+        .as_ref()
+        .filter(|m| m.video_id == video_id && logic::valid_channel_id(m.channel_id.trim()))
+        .map(|m| (m.channel_id.trim().into(), first_filled([&m.channel_name, "this channel"])));
+    Some(BlockTarget { title: first_filled([media_title, &tab.title]), video_id, channel })
+}
+
 /// Check one browser's tabs and skip every blocked video that autoplayed in a
 /// tab the user is not watching (see the module docs). Called by the bridge on
 /// each `full`/`delta` with the browser's full tab list. (Needs the browser
@@ -656,6 +685,31 @@ mod tests {
         // An older companion that does not tag its metadata: video rules only.
         let untagged = tab("", "Lofi Song", CH);
         assert_eq!(subject_of(&untagged, ID).channel_id, None);
+    }
+
+    /// The cases of `youtube-block/lib/__tests__/blockTarget.test.ts`.
+    #[test]
+    fn block_target_offers_only_what_belongs_to_this_video() {
+        let channel = |t: &BrowserTab| block_target_of(t).unwrap().channel;
+        let named = |name: &str| Some((CH.to_string(), name.to_string()));
+
+        let mut t = tab(ID, " Song ", CH);
+        assert_eq!(channel(&t), named("this channel"));
+        t.media.as_mut().unwrap().channel_name = "Rick".into();
+        assert_eq!(channel(&t), named("Rick"));
+        let target = block_target_of(&t).unwrap();
+        assert_eq!((target.video_id.as_str(), target.title.as_str()), (ID, "Song"));
+
+        assert_eq!(channel(&tab("AAAAAAAAAAA", "Old", CH)), None);
+        assert_eq!(channel(&tab(ID, "Song", "@rick")), None);
+        assert_eq!(channel(&tab(ID, "Song", "")), None);
+
+        t.media = None;
+        assert_eq!(block_target_of(&t).unwrap().title, " Song  - YouTube".trim());
+        for url in ["https://www.youtube.com/", "https://example.com/watch?v=dQw4w9WgXcQ"] {
+            t.url = url.into();
+            assert_eq!(block_target_of(&t), None);
+        }
     }
 
     #[test]

@@ -11,11 +11,10 @@ export function useCaptureBrowser(browserId: string): CaptureBrowser | undefined
   const { browsers } = useLiveBrowsers();
   const b = browsers.find((x) => x.id === browserId);
   const osBrowserId = b?.osBrowserId;
-  const displayName = b?.displayName;
   const profileLabel = b?.profileLabel ?? null;
   return useMemo(
-    () => (osBrowserId ? { osBrowserId, displayName, profileLabel } : undefined),
-    [osBrowserId, displayName, profileLabel],
+    () => (osBrowserId ? { osBrowserId, profileLabel } : undefined),
+    [osBrowserId, profileLabel],
   );
 }
 

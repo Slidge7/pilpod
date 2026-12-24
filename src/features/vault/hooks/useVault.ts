@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import type { BrowserTab } from "../../../types/media";
 import {
   VAULT_EVENTS,
   type AddBookmarkArgs,
   type AddMediaArgs,
+  type CaptureBrowser,
   type Bookmark,
   type BookmarkPatchArgs,
   type OpenEntryResult,
@@ -38,6 +40,12 @@ export type AddResult = { id: string } | { error: string };
  * Every lookup is backed by a memoized index rather than a scan, because the
  * browser page calls them once per visible tab row on every render.
  */
+/** Only what the vault stores: callers may pass a whole browser, tabs and all. */
+const sourceOf = (browser: CaptureBrowser | undefined) => ({
+  osBrowserId: browser?.osBrowserId ?? null,
+  profileLabel: browser?.profileLabel ?? null,
+});
+
 export function useVault() {
   const [vault, setVault] = useState<VaultData>(EMPTY_VAULT);
   const alive = useRef(true);
@@ -157,11 +165,16 @@ export function useVault() {
    * view: the bookmark is created if missing and left alone otherwise. Safe to
    * call repeatedly — the backend is idempotent and never duplicates a URL.
    */
-  const saveToCollection = useCallback(
-    async (args: AddBookmarkArgs, collectionId: string | null): Promise<AddResult> => {
+  const saveTab = useCallback(
+    async (
+      tab: BrowserTab,
+      browser: CaptureBrowser | undefined,
+      collectionId: string | null,
+    ): Promise<AddResult> => {
       try {
-        const id = await invoke<string>("vault_save_bookmark_to_collection", {
-          args,
+        const id = await invoke<string>("vault_save_tab", {
+          tab,
+          source: sourceOf(browser),
           collectionId,
         });
         return { id };
@@ -266,6 +279,25 @@ export function useVault() {
     [],
   );
 
+  const addTabToPlaylist = useCallback(
+    async (
+      playlistId: string,
+      tab: BrowserTab,
+      browser: CaptureBrowser | undefined,
+    ): Promise<string | null> => {
+      try {
+        return await invoke<string>("vault_add_tab_to_playlist", {
+          playlistId,
+          tab,
+          source: sourceOf(browser),
+        });
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
   const removeFromPlaylist = useCallback(
     async (playlistId: string, itemId: string): Promise<boolean> => {
       try {
@@ -310,7 +342,7 @@ export function useVault() {
     collectionIdsFor,
     playlistIdsFor,
     mediaIdFor,
-    saveToCollection,
+    saveTab,
     createCollection,
     updateCollection,
     deleteCollection,
@@ -322,6 +354,7 @@ export function useVault() {
     updatePlaylist,
     deletePlaylist,
     addMediaToPlaylist,
+    addTabToPlaylist,
     removeFromPlaylist,
     reorderPlaylist,
     openEntry,
